@@ -32,7 +32,10 @@ import type { SessionSchema } from "./schema.js"
 import { SessionHistory } from "./history.js"
 import { CodeModeRepl } from "../codemode/repl.js"
 import { ProjectTable } from "../project/sql.js"
+import { WorktreeTable } from "../worktree/sql.js"
+import { SessionRootStateTable } from "./root/sql.js"
 import { AutomationTable } from "../automation/sql.js"
+import { SessionRoot } from "@opencode/schema/session-root"
 
 type DatabaseService = Database.Interface["db"]
 type MessageEvent = Exclude<
@@ -106,6 +109,96 @@ function applyUsage(db: DatabaseService, sessionID: SessionSchema.ID, value: Usa
 
 function touch(db: DatabaseService, event: MessageEvent) {
   return setSession(db, event.data.sessionID, { time_updated: event.created })
+}
+
+function mainDirectoryAllowed(db: DatabaseService, projectID: Project.ID, directory: AbsolutePath) {
+  return Effect.gen(function* () {
+    const project = yield* db
+      .select({ canonical: ProjectTable.worktree })
+      .from(ProjectTable)
+      .where(eq(ProjectTable.id, projectID))
+      .get()
+      .pipe(Effect.orDie)
+    if (project?.canonical === directory) return true
+    const worktree = yield* db
+      .select({ directory: WorktreeTable.directory })
+      .from(WorktreeTable)
+      .where(and(eq(WorktreeTable.project_id, projectID), eq(WorktreeTable.directory, directory)))
+      .get()
+      .pipe(Effect.orDie)
+    return worktree !== undefined
+  })
+}
+
+function recordRootSelection(
+  db: DatabaseService,
+  sessionID: SessionSchema.ID,
+  rootID: SessionRoot.RootID,
+  directory: AbsolutePath,
+  selected: boolean,
+  lastSeen: number,
+) {
+  if (!selected) {
+    return db
+      .delete(SessionRootStateTable)
+      .where(
+        and(
+          eq(SessionRootStateTable.session_id, sessionID),
+          eq(SessionRootStateTable.root_id, rootID),
+          eq(SessionRootStateTable.directory, directory),
+        ),
+      )
+      .run()
+      .pipe(Effect.orDie, Effect.asVoid)
+  }
+  return Effect.gen(function* () {
+    yield* db
+      .update(SessionRootStateTable)
+      .set({ selected: false })
+      .where(
+        and(
+          eq(SessionRootStateTable.session_id, sessionID),
+          eq(SessionRootStateTable.root_id, rootID),
+          eq(SessionRootStateTable.selected, true),
+        ),
+      )
+      .run()
+      .pipe(Effect.orDie)
+    yield* db
+      .insert(SessionRootStateTable)
+      .values({
+        session_id: sessionID,
+        root_id: rootID,
+        directory,
+        selected: true,
+        last_seen: lastSeen,
+      })
+      .onConflictDoUpdate({
+        target: [SessionRootStateTable.session_id, SessionRootStateTable.root_id, SessionRootStateTable.directory],
+        set: { selected: true, last_seen: lastSeen },
+      })
+      .run()
+      .pipe(Effect.orDie)
+  })
+}
+
+function rootRevision(
+  db: DatabaseService,
+  sessionID: SessionSchema.ID,
+  revision: number | undefined,
+  directoryChanged: boolean,
+) {
+  return Effect.gen(function* () {
+    const current = yield* db
+      .select({ revision: SessionTable.root_revision })
+      .from(SessionTable)
+      .where(eq(SessionTable.id, sessionID))
+      .get()
+      .pipe(Effect.orDie)
+    const previous = current?.revision ?? 0
+    const next = revision !== undefined ? Math.max(previous, revision) : directoryChanged ? previous + 1 : previous
+    return next
+  })
 }
 
 const publishSessionUsage = Effect.fn("SessionProjector.publishUsage")(function* (
@@ -1039,17 +1132,128 @@ function projectSession(
           .get()
           .pipe(Effect.orDie)
         if (!stored) return yield* Effect.die(new SessionAlreadyProjected())
+        yield* db
+          .insert(SessionRootStateTable)
+          .values({
+            session_id: event.data.sessionID,
+            root_id: "main",
+            directory: event.data.location.directory,
+            selected: true,
+            last_seen: event.created,
+          })
+          .onConflictDoNothing()
+          .run()
+          .pipe(Effect.orDie)
+        yield* db
+          .update(SessionTable)
+          .set({ root_revision: 1 })
+          .where(eq(SessionTable.id, event.data.sessionID))
+          .run()
+          .pipe(Effect.orDie)
+        if (event.data.parentID) {
+          const parentSelections = yield* db
+            .select({ root_id: SessionRootStateTable.root_id, directory: SessionRootStateTable.directory })
+            .from(SessionRootStateTable)
+            .where(
+              and(
+                eq(SessionRootStateTable.session_id, event.data.parentID),
+                eq(SessionRootStateTable.selected, true),
+              ),
+            )
+            .all()
+            .pipe(Effect.orDie)
+          for (const selection of parentSelections) {
+            if (selection.root_id === "main") continue
+            yield* db
+              .insert(SessionRootStateTable)
+              .values({
+                session_id: event.data.sessionID,
+                root_id: selection.root_id,
+                directory: selection.directory,
+                selected: true,
+                last_seen: event.created,
+              })
+              .onConflictDoNothing()
+              .run()
+              .pipe(Effect.orDie)
+          }
+        }
       })
     case SessionEvent.Moved.type:
       return Effect.gen(function* () {
         yield* run(db, event)
+        const previous = yield* db
+          .select({ directory: SessionTable.directory, revision: SessionTable.root_revision })
+          .from(SessionTable)
+          .where(eq(SessionTable.id, event.data.sessionID))
+          .get()
+          .pipe(Effect.orDie)
+        const nextRevision = yield* rootRevision(
+          db,
+          event.data.sessionID,
+          event.data.rootRevision,
+          previous?.directory !== event.data.location.directory,
+        )
         yield* setSession(db, event.data.sessionID, {
           directory: event.data.location.directory,
           path: event.data.subpath,
           ...(event.data.projectID ? { project_id: event.data.projectID } : {}),
           workspace_id: event.data.location.workspaceID ?? null,
+          root_revision: nextRevision,
           time_updated: event.created,
         })
+        if (
+          event.data.projectID &&
+          (yield* mainDirectoryAllowed(db, event.data.projectID, event.data.location.directory))
+        ) {
+          yield* recordRootSelection(
+            db,
+            event.data.sessionID,
+            "main",
+            event.data.location.directory,
+            true,
+            event.created,
+          )
+        }
+      })
+    case SessionEvent.RootSelectionUpdated.type:
+      return Effect.gen(function* () {
+        const nextRevision = yield* rootRevision(
+          db,
+          event.data.sessionID,
+          event.data.rootRevision,
+          false,
+        )
+        yield* setSession(db, event.data.sessionID, { root_revision: nextRevision })
+        yield* recordRootSelection(
+          db,
+          event.data.sessionID,
+          event.data.rootID,
+          event.data.directory,
+          true,
+          event.created,
+        )
+        if (event.data.previousDirectory && event.data.previousDirectory !== event.data.directory) {
+          yield* db
+            .insert(SessionRootStateTable)
+            .values({
+              session_id: event.data.sessionID,
+              root_id: event.data.rootID,
+              directory: event.data.previousDirectory,
+              selected: false,
+              last_seen: Math.max(0, event.created - 1),
+            })
+            .onConflictDoUpdate({
+              target: [
+                SessionRootStateTable.session_id,
+                SessionRootStateTable.root_id,
+                SessionRootStateTable.directory,
+              ],
+              set: { selected: false, last_seen: Math.max(0, event.created - 1) },
+            })
+            .run()
+            .pipe(Effect.orDie)
+        }
       })
     case SessionEvent.Deleted.type:
       return Effect.gen(function* () {
