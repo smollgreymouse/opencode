@@ -188,11 +188,14 @@ fn copy_file_path(host: &dyn FilesHost, sid: &str, path: &str) -> Option<String>
     if crate::data::is_outside(path) {
         return (!path.is_empty()).then(|| path.to_owned());
     }
-    let full = match host.session_directory(sid).filter(|d| !d.is_empty()) {
-        Some(dir) => opencode_kit::path::join(dir, path),
-        None => host
-            .session_live_dir_key(sid)
-            .map_or_else(|| path.to_owned(), |(_, dir)| opencode_kit::path::join(&dir, path)),
+    let full = match crate::references::resolve(host, sid, path) {
+        Some(resolved) if !resolved.directory.is_empty() => opencode_kit::path::join(&resolved.directory, &resolved.path),
+        _ => match host.session_directory(sid).filter(|d| !d.is_empty()) {
+            Some(dir) => opencode_kit::path::join(dir, path),
+            None => host
+                .session_live_dir_key(sid)
+                .map_or_else(|| path.to_owned(), |(_, dir)| opencode_kit::path::join(&dir, path)),
+        },
     };
     (!full.is_empty()).then_some(full)
 }

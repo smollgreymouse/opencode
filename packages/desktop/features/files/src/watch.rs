@@ -13,11 +13,10 @@
 
 use std::collections::{BTreeSet, HashMap};
 
-use opencode_kit::async_task::spawn_async;
 use opencode_kit::client::Server;
-use opencode_search::query::percent_encode;
-use serde_json::json;
 
+use crate::watch_target::{WatchPath, parse_watch_path, send, target};
+pub use crate::watch_target::watchable_path;
 use crate::{FilesHost, TreeLoadEvent, TreeRefresh, TreeRefreshEvent, shrink_if_empty};
 
 /// Canonical per-server `(server_base, folder, path)` lookup key for [`Watches`].
@@ -531,19 +530,33 @@ pub fn changed(host: &mut dyn FilesHost, data: &serde_json::Value) {
         let Some(session_dir) = host.session_directory(sid) else {
             continue;
         };
-        if !session_dir.is_empty()
-            && let Some(path) = super::data::relative_path(file, session_dir)
-            && path != ".git"
-            && !path.starts_with(".git/")
-        {
+        let roots: Vec<(String, String)> = if ws.roots.is_empty() {
+            vec![(session_dir.to_owned(), String::new())]
+        } else {
+            ws.roots
+                .iter()
+                .map(|root| (root.dir.clone(), format!("@{}/", root.display)))
+                .collect()
+        };
+        let mut structural_any = false;
+        for (base, prefix) in roots {
+            if base.is_empty() {
+                continue;
+            }
+            let Some(rel) = super::data::relative_path(file, &base) else { continue };
+            if rel == ".git" || rel.starts_with(".git/") {
+                continue;
+            }
+            let path = format!("{prefix}{rel}");
             if session_tracks_file(files, sid, ws, &path) {
                 push_read(&mut reads, sid, &path);
             }
-            let structural = event != "change"
-                || (!ws.known_files.contains(&path) && !ws.known_dirs.contains(&path));
-            if structural && ws.tree_load.is_ready() {
-                refresh_sessions.push(sid.clone());
+            if event != "change" || (!ws.known_files.contains(&path) && !ws.known_dirs.contains(&path)) {
+                structural_any = true;
             }
+        }
+        if structural_any && ws.tree_load.is_ready() {
+            refresh_sessions.push(sid.clone());
         }
         if match_outside {
             let candidates = ws
@@ -726,73 +739,4 @@ pub fn open_tabs(host: &dyn FilesHost) -> Vec<(String, String)> {
         }
     }
     tabs
-}
-
-enum WatchPath {
-    Workspace(String),
-    Outside { dir: String, name: String },
-}
-
-fn parse_watch_path(path: &str) -> Option<WatchPath> {
-    let drive = path.as_bytes().get(1) == Some(&b':');
-    if path.is_empty()
-        || crate::data::is_virtual(path)
-        || browser_policy::is_unc_or_device_path_for(path, drive)
-    {
-        return None;
-    }
-    let norm = crate::data::document_path(path);
-    if norm.is_empty() {
-        return None;
-    }
-    if opencode_kit::path::is_absolute(&norm) {
-        let rooted = norm.starts_with('/') || norm.as_bytes().get(2) == Some(&b'/');
-        if !rooted {
-            return None;
-        }
-        let folder = opencode_kit::path::parent(&norm);
-        let name = opencode_kit::path::basename(&norm);
-        if folder.is_empty() || name.is_empty() || name == folder {
-            return None;
-        }
-        return Some(WatchPath::Outside {
-            dir: folder.to_owned(),
-            name: name.to_owned(),
-        });
-    }
-    Some(WatchPath::Workspace(norm))
-}
-
-/// Whether `path` names a file that a live server can watch once the session's folder (if needed)
-/// is known: workspace-relative and rooted outside paths are watchable; virtual (`skill://`,
-/// `/builtin/`), paired-machine, UNC/device, and root-only paths are not.
-pub fn watchable_path(path: &str) -> bool {
-    parse_watch_path(path).is_some()
-}
-
-/// The `(server, folder, relative_path)` watched for `sid`'s file `path`, when watchable now.
-fn target(host: &dyn FilesHost, sid: &str, path: &str) -> Option<(Server, String, String)> {
-    if !host.is_live() {
-        return None;
-    }
-    let server = host.live_server()?.clone();
-    let session_dir = host.session_directory(sid)?;
-    match parse_watch_path(path)? {
-        WatchPath::Outside { dir, name } => Some((server, dir, name)),
-        WatchPath::Workspace(rel) => {
-            (!session_dir.is_empty()).then(|| (server, session_dir.to_owned(), rel))
-        }
-    }
-}
-
-fn send(server: &Server, method: &'static str, directory: &str, path: &str) {
-    let server = server.clone();
-    let path = path.to_owned();
-    let url = format!(
-        "/api/experimental/fs/watch?location%5Bdirectory%5D={}",
-        percent_encode(directory)
-    );
-    drop(spawn_async("file-watch", async move {
-        drop(server.write(method, &url, Some(json!({ "path": path }))).await);
-    }));
 }

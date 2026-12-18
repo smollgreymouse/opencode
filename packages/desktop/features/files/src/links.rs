@@ -276,7 +276,12 @@ pub fn open_link(host: &mut dyn FilesHost, sid: &str, from: Option<&str>, href: 
         return;
     }
     let base = from.map_or("", opencode_kit::path::parent);
-    let dir = link_directory(host, sid);
+    // A link inside a namespaced file (`@<display>/…`) stays in that namespace: resolving it
+    // against the bare session folder would turn its relative path into an outside absolute one.
+    let dir = match from.and_then(opencode_kit::references::parse_reference_path) {
+        Some(_) => String::new(),
+        None => link_directory(host, sid),
+    };
     let home = host.home_directory().into_owned();
     let mut classified = classify(href, base, &dir, &home);
     let mut phys = None;

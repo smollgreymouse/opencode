@@ -2,13 +2,16 @@
 //! directory listing, file loading, opening files in tabs, sidebar filtering, search, and job execution.
 
 use opencode_code_view::prepared::Prior;
-use opencode_kit::{async_task::spawn_async, client::Server, servers::fs};
+use opencode_kit::client::Server;
 use rune::Tx;
 use rune::time::Instant;
 
-use crate::data::{FsFetch, fetch_live_dir_status, file_tab_key, load_fixture_workspace};
+use crate::data::{file_tab_key, load_fixture_workspace};
+use crate::dir_batch::{invalidate_roots, root_dirs};
+pub(crate) use crate::dir_batch::{live_dir, live_server_and_dir, spawn_dir_batch};
+pub use crate::dir_batch::script_binding_matches;
 use crate::{
-    DirBatch, FilesHost, FilesJob, FilesReply, TreeLoadEvent, TreeRefreshEffect,
+    FilesHost, FilesJob, FilesReply, TreeLoadEvent, TreeRefreshEffect,
     TreeRefreshEvent, code_paths, delimited, html, narrow, path_index, video, watch,
 };
 
@@ -38,66 +41,6 @@ pub fn apply_reply(host: &mut dyn FilesHost, reply: FilesReply, tx: &mut Tx) {
     }
 }
 
-/// Delivers the completed (or failed fallback) [`DirBatch`] on drop so a spawn error or worker
-/// unwind never leaves `TreeLoad::Loading` or `TreeRefresh::Running` wedged.
-struct DirBatchGuard {
-    sender: std::sync::mpsc::Sender<DirBatch>,
-    waker: Option<rune::Waker>,
-    pending: Option<DirBatch>,
-}
-
-impl Drop for DirBatchGuard {
-    fn drop(&mut self) {
-        if let Some(batch) = self.pending.take()
-            && self.sender.send(batch).is_ok()
-            && let Some(w) = self.waker.take()
-        {
-            w();
-        }
-    }
-}
-
-/// Spawns one background task that lists `dirs` in `directory` and delivers a [`DirBatch`].
-pub(crate) fn spawn_dir_batch(
-    host: &dyn FilesHost,
-    server: Server,
-    session_id: String,
-    directory: String,
-    dirs: Vec<String>,
-    is_refresh: bool,
-    generation: u64,
-) {
-    let dir_key = Some(path_index::DirKey::live(&server.base, &directory));
-    let files = host.files();
-    let (sender, waker) = (files.dir_results.0.clone(), files.waker.clone());
-    files.pending_dir_batches.set(files.pending_dir_batches.get().saturating_add(1));
-    let fallback = dirs.iter().map(|rel| (rel.clone(), None)).collect();
-    let pending = Some(DirBatch { session_id, dir_key, generation, is_refresh, missing_location: false, results: fallback });
-    let mut guard = DirBatchGuard { sender, waker, pending };
-    drop(spawn_async("file-dir-list", async move {
-        let mut missing = false;
-        if let Some(batch) = guard.pending.as_mut() {
-            for (rel, slot) in &mut batch.results {
-                match fetch_live_dir_status(&server, &directory, rel).await {
-                    FsFetch::Ok(entries) => *slot = Some(entries),
-                    FsFetch::MissingLocation => { missing = true; break; }
-                    FsFetch::MissingPath | FsFetch::Failed => {}
-                }
-            }
-            batch.missing_location = missing;
-        }
-        drop(guard);
-    }));
-}
-
-pub(crate) fn live_dir(host: &dyn FilesHost, sid: &str) -> Option<String> {
-    host.session_directory(sid).filter(|d| !d.is_empty()).map(str::to_owned)
-}
-
-pub(crate) fn live_server_and_dir(host: &dyn FilesHost, sid: &str) -> Option<(Server, String)> {
-    Some((host.live_server()?.clone(), live_dir(host, sid)?))
-}
-
 fn bind_live_session_dir(host: &mut dyn FilesHost, sid: &str, server_base: &str, directory: &str) -> bool {
     if server_base.trim_end_matches('/').is_empty() { return false; }
     let key = path_index::DirKey::live(server_base, directory);
@@ -124,15 +67,6 @@ fn clear_stale_live_binding(host: &mut dyn FilesHost, sid: &str) {
     if stale && host.files_mut().clear_session_binding(sid, true) { host.forget_pdf_session(sid); }
 }
 
-/// Whether `ws` matches the active `(server_base, directory)` for cached script-fallback reads.
-pub fn script_binding_matches(ws: &crate::SessionFiles, server_base: Option<&str>, directory: Option<&str>) -> bool {
-    match server_base {
-        Some(base) => !base.trim_end_matches('/').is_empty()
-            && directory.is_some_and(|dir| matches!(&ws.dir_binding, path_index::DirBinding::Shared(d) if d.borrow().key.matches_live(base, dir))),
-        None => !matches!(&ws.dir_binding, path_index::DirBinding::Shared(d) if d.borrow().key != path_index::DirKey::fixture(directory.unwrap_or(""))),
-    }
-}
-
 pub(crate) fn spawn_root_load(
     host: &mut dyn FilesHost,
     srv: Server,
@@ -140,14 +74,24 @@ pub(crate) fn spawn_root_load(
     directory: String,
     event: TreeLoadEvent,
 ) -> bool {
-    if matches!(event, TreeLoadEvent::RetryNow) { fs::invalidate_dir(&srv.base, &directory, ""); }
+    if matches!(event, TreeLoadEvent::RetryNow) {
+        let roots = host.files().sessions.get(sid).map(|ws| ws.roots.clone()).unwrap_or_default();
+        invalidate_roots(&srv, &directory, &roots);
+    }
     let had_pdfs = host.files_untracked().sessions.get(sid).is_some_and(|w| !w.pdfs.is_empty());
     let batch_gen = path_index::prepare_root_load(host.files_mut(), sid, &srv.base, &directory, event);
+    let roots_changed = crate::references::sync_roots(host, sid);
     if had_pdfs && host.files_untracked().sessions.get(sid).is_none_or(|w| w.pdfs.is_empty()) {
         host.forget_pdf_session(sid);
     }
-    let Some(batch_gen) = batch_gen else { return false };
-    spawn_dir_batch(host, srv, sid.to_owned(), directory, vec![String::new()], false, batch_gen);
+    let Some(batch_gen) = batch_gen else {
+        if roots_changed {
+            crate::references::spawn_added_roots(host, sid);
+        }
+        return false;
+    };
+    let dirs = root_dirs(&host.files().sessions.get(sid).map(|ws| ws.roots.clone()).unwrap_or_default());
+    spawn_dir_batch(host, srv, sid.to_owned(), directory, dirs, false, batch_gen);
     true
 }
 
@@ -162,8 +106,7 @@ pub(crate) fn step_and_spawn_refresh(
         let Some(ws) = host.files_mut().sessions.get_mut(sid) else { return };
         if ws.tree_refresh.step(event) != TreeRefreshEffect::Run { return; }
         ws.tree_refresh_gen = ws.tree_refresh_gen.wrapping_add(1).max(1);
-        let mut dirs = Vec::with_capacity(1 + ws.expanded_dirs.len());
-        dirs.push(String::new());
+        let mut dirs = root_dirs(&ws.roots);
         dirs.extend(ws.expanded_dirs.iter().cloned());
         (dirs, ws.tree_refresh_gen)
     };
@@ -248,10 +191,14 @@ pub fn ensure_workspace_files(host: &mut dyn FilesHost, session_id: &str) {
     // one would list the server's own working folder. It's asked again as it shows.
     let Some(directory) = live_dir(host, session_id) else { return };
     crate::references::prefetch_references(host, &directory);
+    let roots_changed = crate::references::sync_roots(host, session_id);
     let now = Instant::now();
     if host.files().sessions.get(session_id).is_some_and(|w| {
         w.matches_live_dir(&srv.base, &directory) && (w.tree_load.is_ready() || !w.tree_load.can_request_live(now))
     }) {
+        if roots_changed {
+            crate::references::spawn_added_roots(host, session_id);
+        }
         return;
     }
     spawn_root_load(host, srv, session_id, directory, TreeLoadEvent::RequestLive(now));
@@ -278,7 +225,10 @@ pub fn refresh_workspace_tree(host: &mut dyn FilesHost, session_id: &str, force:
         if force { retry_workspace_files(host, session_id); } else { ensure_workspace_files(host, session_id); }
         return;
     }
-    if force { fs::invalidate_dir(&srv.base, &directory, ""); }
+    if force {
+        let roots = host.files().sessions.get(session_id).map(|ws| ws.roots.clone()).unwrap_or_default();
+        invalidate_roots(&srv, &directory, &roots);
+    }
     let now = Instant::now();
     let event = if force { TreeRefreshEvent::Force(now) } else { TreeRefreshEvent::Request(now) };
     step_and_spawn_refresh(host, srv, session_id, directory, event);
@@ -348,11 +298,14 @@ pub fn ensure_file_loaded(host: &mut dyn FilesHost, session_id: &str, path: &str
     // No folder yet (a session restored before the server listed it): a relative file shows
     // loading and reads once the folder is known (`OpenDocument` asks again).
     if server.base.trim_end_matches('/').is_empty() { return; }
-    let Some(directory) = crate::data::read_directory(host, session_id, path) else {
+    let Some(target) = crate::data::read_target(host, session_id, path) else {
         host.files_mut().ensure_placeholder_doc(session_id, path);
         return;
     };
-    bind_live_session_dir(host, session_id, &server.base, &directory);
+    let session_dir = host.session_directory(session_id).map(str::to_owned).unwrap_or_default();
+    let bind_dir = if session_dir.is_empty() { target.directory.clone() } else { session_dir };
+    bind_live_session_dir(host, session_id, &server.base, &bind_dir);
+    let (directory, read_path, alias) = (target.directory, target.path, target.alias);
 
     // A video streams into its player where it lies: nothing is read first. One that
     // can't play is read as any other file, and shows as the binary file it is. When a stale
@@ -381,12 +334,12 @@ pub fn ensure_file_loaded(host: &mut dyn FilesHost, session_id: &str, path: &str
             // strict `browser_policy::verify_within_root` (`O_NOFOLLOW`/non-reparse, local fixed
             // drive) for relative paths and verifies absolute files directly. Symlink/junction,
             // UNC/autofs and missing paths remain rejected.
-            let video_dir = if server.is_local() {
+            let video_dir = if server.is_local() && alias.is_none() {
                 host.session_physical_directory(session_id).unwrap_or_else(|| directory.clone())
             } else {
                 directory.clone()
             };
-            if let Some(source) = video::source(Some(&server), &video_dir, path) {
+            if let Some(source) = video::source(Some(&server), &video_dir, &read_path) {
                 host.files_mut().clear_read_and_set_doc(session_id, path, |d| d.set_binary(0), |ws, waker| {
                     ws.videos.insert(path.to_owned(), video::FileVideo::new(&source, waker));
                 });
@@ -411,7 +364,7 @@ pub fn ensure_file_loaded(host: &mut dyn FilesHost, session_id: &str, path: &str
                 let pane = host.files_mut();
                 pane.reads.clear(session_id, path);
                 let waker = pane.waker.clone();
-                if pane.auth_videos.start(&server, &video_dir, session_id, path, waker) {
+                if pane.auth_videos.start(&server, &video_dir, session_id, path, &read_path, waker) {
                     pane.ensure_placeholder_doc(session_id, path);
                     return;
                 }
@@ -442,8 +395,10 @@ pub fn ensure_file_loaded(host: &mut dyn FilesHost, session_id: &str, path: &str
 /// unpinned.
 pub fn read_script_file(host: &mut dyn FilesHost, sid: &str, path: &str, force: bool) {
     let Some(base) = host.live_server().map(|s| s.base.clone()) else { return };
-    let Some(directory) = crate::data::read_directory(host, sid, path) else { return };
-    if !bind_live_session_dir(host, sid, &base, &directory) { return; }
+    let Some(target) = crate::data::read_target(host, sid, path) else { return };
+    let session_dir = host.session_directory(sid).map(str::to_owned).unwrap_or_default();
+    let bind_dir = if session_dir.is_empty() { target.directory } else { session_dir };
+    if !bind_live_session_dir(host, sid, &base, &bind_dir) { return; }
     {
         let pane = host.files_mut();
         let ws = pane.sessions.entry(sid.to_owned()).or_default();
@@ -462,8 +417,10 @@ pub fn read_script_file(host: &mut dyn FilesHost, sid: &str, path: &str, force: 
 /// has loaded (it changed on disk, or while the server was away). Live servers only.
 pub fn read_file(host: &mut dyn FilesHost, sid: &str, path: &str, force: bool) {
     let Some(base) = host.live_server().map(|s| s.base.clone()) else { return };
-    let Some(directory) = crate::data::read_directory(host, sid, path) else { return };
-    if !bind_live_session_dir(host, sid, &base, &directory) { return; }
+    let Some(target) = crate::data::read_target(host, sid, path) else { return };
+    let session_dir = host.session_directory(sid).map(str::to_owned).unwrap_or_default();
+    let bind_dir = if session_dir.is_empty() { target.directory } else { session_dir };
+    if !bind_live_session_dir(host, sid, &base, &bind_dir) { return; }
     let loaded = host.files().sessions.get(sid).and_then(|w| w.docs.get(path)).is_some_and(is_doc_loaded);
     if let Some(attempt) = host.files_mut().reads.ask(sid, path, force, loaded) {
         start_read(host, sid, path, attempt);
@@ -472,13 +429,14 @@ pub fn read_file(host: &mut dyn FilesHost, sid: &str, path: &str, force: bool) {
 
 pub fn start_read(host: &mut dyn FilesHost, sid: &str, path: &str, attempt: u64) {
     let Some(server) = host.live_server().cloned() else { return };
-    let Some(directory) = crate::data::read_directory(host, sid, path) else {
+    let Some(target) = crate::data::read_target(host, sid, path) else {
         let pane = host.files_mut();
         pane.reads.abandon(sid, path);
         let ws = pane.sessions.entry(sid.to_owned()).or_default();
         ws.docs_rev = ws.docs_rev.wrapping_add(1);
         return;
     };
+    let (directory, read_path) = (target.directory, target.path);
     let (find, prior, need_image_cache) = {
         let ws = host.files().sessions.get(sid);
         let doc = ws.and_then(|w| w.docs.get(path));
@@ -493,13 +451,13 @@ pub fn start_read(host: &mut dyn FilesHost, sid: &str, path: &str, attempt: u64)
         let need_cache = crate::image::is_image(path) || (crate::image::is_svg(path) && !forced_source);
         (find, prior, need_cache)
     };
-    let Some(local_pdf) = crate::pdf::prepare_pdf_read(host, &server, sid, &directory, path) else { return };
+    let Some(local_pdf) = crate::pdf::prepare_pdf_read(host, &server, sid, &directory, &read_path, path) else { return };
     let pane = host.files_mut();
     let ws = pane.sessions.entry(sid.to_owned()).or_default();
     ws.docs_rev = ws.docs_rev.wrapping_add(1);
     let image_cache = need_image_cache.then(|| pane.image_cache());
     pane.reads
-        .start(&server, &directory, sid, path, attempt, find, prior, image_cache, local_pdf);
+        .start(&server, &directory, sid, path, &read_path, attempt, find, prior, image_cache, local_pdf);
     if pane.reads.running(sid, path) {
         pane.read_servers.insert(attempt, server.base);
     }
@@ -548,10 +506,24 @@ pub fn open_workspace_file_for_session(
     open_workspace_file_from(host, sid, path, preview, lines, steal_focus, OpenOrigin::Elsewhere, tx);
 }
 
+/// A bare workspace-relative path names a file of the main root: with a namespaced tree it
+/// becomes `@<main_display>/<path>` so tabs, documents, and tree selection share one id.
+fn canonical_open_path(host: &dyn FilesHost, sid: &str, path: &str) -> String {
+    if opencode_kit::references::parse_reference_path(path).is_some() || crate::data::is_outside(path) {
+        return path.to_owned();
+    }
+    let Some(main) = host.files().sessions.get(sid).and_then(|ws| ws.roots.first()) else {
+        return path.to_owned();
+    };
+    opencode_kit::references::format_reference_path(&main.display, path)
+}
+
 #[allow(clippy::too_many_arguments)]
 fn open_workspace_file_from(
     host: &mut dyn FilesHost, sid: &str, path: &str, preview: bool, lines: Option<(u32, u32)>, steal_focus: bool, origin: OpenOrigin, tx: &mut Tx,
 ) {
+    let canonical = canonical_open_path(host, sid, path);
+    let path = canonical.as_str();
     // A skill's or a machine's file is no file of the folder the browser pane can show.
     if lines.is_none() && !crate::data::is_virtual(path) && host.opens_as_page(path) {
         host.open_workspace_preview(sid, path, tx);
@@ -626,7 +598,9 @@ fn open_workspace_file_in_viewer(
     // `open_side_tab` can overwrite the preview slot, so `prune_closed_tabs` only reclaims files
     // opened as `file:` tabs and never evicts third-party `Workspace.OpenDocument` handles.
     clear_stale_live_binding(host, sid);
-    if let Some(base) = host.live_server().map(|s| s.base.clone()) && let Some(dir) = crate::data::read_directory(host, sid, path) {
+    if let Some(base) = host.live_server().map(|s| s.base.clone())
+        && let Some(dir) = host.session_directory(sid).map(str::to_owned).filter(|d| !d.is_empty())
+    {
         bind_live_session_dir(host, sid, &base, &dir);
     }
     let prior_tabs = open_file_tab_paths(host, sid);
@@ -740,6 +714,19 @@ pub(crate) fn prune_closed_tabs(host: &mut dyn FilesHost, sid: &str, keep_path: 
     }
 }
 
+/// Sets session `session_id`'s Files tree root ordering (`"main-first"` | `"name"`) and rebuilds
+/// its tree at once.
+pub fn set_root_sort(host: &mut dyn FilesHost, session_id: &str, sort: &str) {
+    let mode = crate::references::RootSort::parse(sort);
+    let Some(ws) = host.files_mut().sessions.get_mut(session_id) else { return };
+    if ws.root_sort == mode {
+        return;
+    }
+    ws.root_sort = mode;
+    ws.rebuild_tree();
+    host.touch_files();
+}
+
 pub(crate) fn filtered_sidebar_files_cached(host: &dyn FilesHost, session_id: &str) -> Option<std::rc::Rc<[String]>> {
     let files = host.files();
     files.sessions.get(session_id).map(|ws| ws.filtered_files_cached(&files.filter.text))
@@ -787,12 +774,17 @@ pub fn request_file_search(host: &mut dyn FilesHost, session_id: &str, query: &s
     let server_base = watch::normalize_server_base(&srv.base).to_owned();
     if server_base.is_empty() { return; }
     let pane = host.files_mut();
-    let seq = {
+    let (seq, roots) = {
         let ws = pane.sessions.entry(sid.clone()).or_default();
         if !ws.ask_search(&q) { return; }
         pane.find_seq = pane.find_seq.wrapping_add(1).max(1);
         ws.search_seq = pane.find_seq;
-        pane.find_seq
+        let roots: Vec<(String, String)> = ws
+            .roots
+            .iter()
+            .map(|root| (root.dir.clone(), format!("@{}/", root.display)))
+            .collect();
+        (pane.find_seq, roots)
     };
-    crate::data::submit_file_search(pane, sid, server_base, srv, directory, seq, q);
+    crate::data::submit_file_search(pane, sid, server_base, srv, directory, roots, seq, q);
 }

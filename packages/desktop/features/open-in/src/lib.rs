@@ -617,10 +617,30 @@ pub fn load(host: &mut dyn OpenInHost) {
 /// Starts background installed-app detection for `host`.
 pub fn detect(host: &mut dyn OpenInHost) { host.open_in_mut().detect(); }
 
+/// `rel` inside the active session's main root: a namespaced `@<main_display>/<rel>` path strips
+/// its root prefix; a reference root's path (`@<other>/…`) has no local workspace path here.
+pub fn workspace_rel<'a>(host: &dyn OpenInHost, rel: &'a str) -> Option<std::borrow::Cow<'a, str>> {
+    let main = opencode_kit::references::main_display(host.active_session_directory().unwrap_or(""));
+    if let Some((root, rest)) = opencode_kit::references::parse_reference_path(rel) {
+        return (root == main).then(|| std::borrow::Cow::Borrowed(rest));
+    }
+    if let Some(root) = rel.strip_prefix('@').filter(|root| !root.contains('/')) {
+        return (root == main).then_some(std::borrow::Cow::Borrowed(""));
+    }
+    Some(std::borrow::Cow::Borrowed(rel))
+}
+
 /// Resolves `rel` inside the active session's pinned physical working directory.
 pub fn resolve_path(host: &dyn OpenInHost, rel: &str) -> Option<String> {
+    let rel = workspace_rel(host, rel)?;
     let dir = host.active_session_physical_directory()?;
-    Some(if dir.is_empty() { rel.to_owned() } else if rel.is_empty() { dir } else { format!("{}/{rel}", dir.trim_end_matches(['/', '\\'])) })
+    Some(if dir.is_empty() {
+        rel.into_owned()
+    } else if rel.is_empty() {
+        dir
+    } else {
+        format!("{}/{rel}", dir.trim_end_matches(['/', '\\']))
+    })
 }
 
 fn verify_and_launch(host: &mut dyn OpenInHost, app: &str, path: &str, force_reveal: bool) {
@@ -731,8 +751,9 @@ pub fn pick(host: &mut dyn OpenInHost, rel: &str, id: &str, reveal: bool, tx: &m
 
 /// Builds a file drag payload for `rel` when the verified local file exists on disk.
 pub fn drag_item(host: &dyn OpenInHost, rel: &str) -> Option<DragItem> {
-    let raw = can_open(host).then(|| resolve_path(host, rel)).flatten()?;
+    let rel = workspace_rel(host, rel)?;
+    let raw = can_open(host).then(|| resolve_path(host, &rel)).flatten()?;
     let verified = browser_policy::verify_local_path(&raw).ok()?;
-    host.open_in().dragged.record(&verified.path, rel);
+    host.open_in().dragged.record(&verified.path, &rel);
     Some(DragItem::new().file(verified.path).within_app())
 }
