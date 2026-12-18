@@ -153,6 +153,7 @@ impl crate::FilesPane {
 }
 
 pub fn ensure_workspace_files(host: &mut dyn FilesHost, session_id: &str) {
+    host.ensure_session_roots(session_id);
     let Some(srv) = host.live_server().cloned() else {
         if host.files().sessions.get(session_id).is_some_and(|w| w.tree_load.is_ready()) { return; }
         // Only populate from fixture when a real fixture/demo workspace is configured;
@@ -765,18 +766,27 @@ pub fn request_file_search(host: &mut dyn FilesHost, session_id: &str, query: &s
     let Some((srv, directory)) = live_server_and_dir(host, &sid) else { return };
     let server_base = watch::normalize_server_base(&srv.base).to_owned();
     if server_base.is_empty() { return; }
+    let roots: Vec<(String, String, Vec<String>)> = host
+        .files()
+        .sessions
+        .get(&sid)
+        .map(|ws| {
+            ws.roots
+                .iter()
+                .map(|root| {
+                    let hidden = host.root_hidden_dirs(&sid, &root.root_id(), &directory);
+                    (root.dir.clone(), format!("@{}/", root.display), hidden)
+                })
+                .collect()
+        })
+        .unwrap_or_default();
     let pane = host.files_mut();
-    let (seq, roots) = {
+    let seq = {
         let ws = pane.sessions.entry(sid.clone()).or_default();
         if !ws.ask_search(&q) { return; }
         pane.find_seq = pane.find_seq.wrapping_add(1).max(1);
         ws.search_seq = pane.find_seq;
-        let roots: Vec<(String, String)> = ws
-            .roots
-            .iter()
-            .map(|root| (root.dir.clone(), format!("@{}/", root.display)))
-            .collect();
-        (pane.find_seq, roots)
+        pane.find_seq
     };
     crate::data::submit_file_search(pane, sid, server_base, srv, directory, roots, seq, q);
 }
