@@ -43,6 +43,7 @@ pub use types::{
 };
 
 pub const OVERLAY_ID: &str = "dialog.settings";
+pub const PROJECT_EDIT_OVERLAY_ID: &str = "dialog.settings.project_edit";
 pub const PROVIDER_REMOVAL_OVERLAY_ID: &str = "dialog.settings.provider_removal";
 pub const WORKTREE_DELETE_OVERLAY_ID: &str = "dialog.settings.worktree_delete";
 pub const ABOUT_NOTICES_OVERLAY_ID: &str = "dialog.settings.about_notices";
