@@ -16,11 +16,11 @@ use rune::{El, TextEdit, Tx};
 use rune::{El, TextEdit, Tx, el};
 
 use crate::host::SettingsHost;
-use crate::pages::projects;
+use crate::pages::{Page, open_page, projects};
 
 #[cfg(target_arch = "wasm32")]
 use super::split_bridge;
-use super::{project_by_id, project_name_op};
+use super::{Tab, open_page_op, project_by_id, project_name_op};
 
 /// `ProjectOptions`: Add project when it isn't in use, Edit and Rename where `row` offers them,
 /// Reveal in the file manager, and Clear notifications for one in use.
@@ -49,7 +49,7 @@ fn handle_option_pick(s: &mut dyn SettingsHost, picked: Option<&str>, dir: &str,
             tx.instant();
             s.touch_project(id);
         }
-        Some("edit") => super::open_edit_dialog(s, dir, tx),
+        Some("edit") => open_page_op(s, Page::Project(dir.to_owned(), Tab::General), tx),
         Some("rename") => {
             tx.instant();
             let name = project_by_id(s, id).map(project_name_op).unwrap_or_default();
