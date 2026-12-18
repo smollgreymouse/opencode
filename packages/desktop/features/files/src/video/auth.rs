@@ -72,11 +72,11 @@ impl AuthVideoDownloads {
     /// Starts downloading an authenticated remote video if not already loading or failed.
     /// Returns `true` if a download is running (newly started or already in flight), or `false`
     /// if spawning failed or the video already failed and should fall back to `read_file`.
-    pub(crate) fn start(&mut self, server: &opencode_kit::client::Server, directory: &str, sid: &str, path: &str, waker: Option<rune::Waker>) -> bool {
+    pub(crate) fn start(&mut self, server: &opencode_kit::client::Server, directory: &str, sid: &str, path: &str, read_path: &str, waker: Option<rune::Waker>) -> bool {
         let AuthVideoEffect::Spawn { attempt } = self.step(sid, path, AuthVideoEvent::Start) else { return self.is_loading(sid, path) };
         let srv = server.clone();
         let server_base = server.base.clone();
-        let (req, ext) = remote_read_request(directory, path);
+        let (req, ext) = remote_read_request(directory, read_path);
         let (sid_owned, path_owned) = (sid.to_owned(), path.to_owned());
         let is_machine = crate::data::is_machine_file(path);
         let tx = self.tx.clone();

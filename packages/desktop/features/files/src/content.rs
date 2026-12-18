@@ -314,6 +314,7 @@ impl Reads {
         directory: &str,
         sid: &str,
         path: &str,
+        read_path: &str,
         attempt: u64,
         find: Option<String>,
         prior: Prior,
@@ -321,7 +322,13 @@ impl Reads {
         local_pdf: Option<String>,
     ) {
         let key = (sid.to_owned(), path.to_owned());
-        let (server, directory, sid, path) = (server.clone(), directory.to_owned(), sid.to_owned(), path.to_owned());
+        let (server, directory, sid, path, read_path) = (
+            server.clone(),
+            directory.to_owned(),
+            sid.to_owned(),
+            path.to_owned(),
+            read_path.to_owned(),
+        );
         let (sender, waker) = (self.sender.clone(), self.waker.clone());
         let spawned = spawn_async("file-read", async move {
             let started = Instant::now();
@@ -331,12 +338,12 @@ impl Reads {
                 if let Some(local_path) = local_pdf {
                     super::pdf::read_verified_local(&local_path)
                 } else {
-                    fetch_live_file_payload(&server, &directory, &guard.path).await
+                    fetch_live_file_payload(&server, &directory, &read_path).await
                 }
                 #[cfg(target_arch = "wasm32")]
                 {
                     let _ = local_pdf;
-                    fetch_live_file_payload(&server, &directory, &guard.path).await
+                    fetch_live_file_payload(&server, &directory, &read_path).await
                 }
             };
             let fetched = Instant::now();
