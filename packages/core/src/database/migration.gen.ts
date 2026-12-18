@@ -79,7 +79,11 @@ import m76 from "./migration/20261210063519_automation_timeout.js"
 import m77 from "./migration/20261211112203_session_asset.js"
 import m78 from "./migration/20261218030000_session_doorbell.js"
 import m79 from "./migration/20261218132513_add_project_references.js"
+<<<<<<< HEAD
 import m80 from "./migration/20261220221803_clear_env_secret.js"
+=======
+import m80 from "./migration/20261218221331_add_session_root_state.js"
+>>>>>>> c0d4dccef5 (feat(session): add session worktree root selection)
 
 export const migrations = [
   m00,

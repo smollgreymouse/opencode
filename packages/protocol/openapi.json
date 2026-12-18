@@ -5265,6 +5265,152 @@
         }
       }
     },
+    "/api/experimental/session-root/{sessionID}": {
+      "get": {
+        "tags": ["session-root"],
+        "operationId": "experimental.session-root.list",
+        "parameters": [
+          {
+            "name": "sessionID",
+            "in": "path",
+            "schema": {
+              "$ref": "#/components/schemas/Session.ID"
+            },
+            "required": true
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "SessionRoot.Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionRoot.Response"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "SessionNotFoundError | LocationNotFoundError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/SessionNotFoundErrorEncoded"
+                    },
+                    {
+                      "$ref": "#/components/schemas/LocationNotFoundErrorEncoded"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "description": "Experimental: may change without compatibility guarantees. List the session's main and reference roots with selected directories and session worktree history.",
+        "summary": "List session roots"
+      }
+    },
+    "/api/experimental/session-root/{sessionID}/switch": {
+      "post": {
+        "tags": ["session-root"],
+        "operationId": "experimental.session-root.switch",
+        "parameters": [
+          {
+            "name": "sessionID",
+            "in": "path",
+            "schema": {
+              "$ref": "#/components/schemas/Session.ID"
+            },
+            "required": true
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "SessionRoot.Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionRoot.Response"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "SessionNotFoundError | LocationNotFoundError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/SessionNotFoundErrorEncoded"
+                    },
+                    {
+                      "$ref": "#/components/schemas/LocationNotFoundErrorEncoded"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "description": "Experimental: may change without compatibility guarantees. Select a worktree directory for an extra reference root. The main root switches with session.move.",
+        "summary": "Switch an extra root's worktree",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SessionRoot.SwitchPayload"
+              }
+            }
+          },
+          "required": true
+        }
+      }
+    },
     "/api/session/{sessionID}/message": {
       "get": {
         "tags": ["session"],
@@ -11501,6 +11647,7 @@
                     "session.agent.selected",
                     "session.model.selected",
                     "session.moved",
+                    "session.root_selection.updated",
                     "session.renamed",
                     "session.metadata.updated",
                     "session.permissions",
@@ -11618,6 +11765,7 @@
                           "session.agent.selected",
                           "session.model.selected",
                           "session.moved",
+                          "session.root_selection.updated",
                           "session.renamed",
                           "session.metadata.updated",
                           "session.permissions",
@@ -28876,6 +29024,9 @@
             "$ref": "#/components/schemas/session.moved"
           },
           {
+            "$ref": "#/components/schemas/session.root_selection.updated"
+          },
+          {
             "$ref": "#/components/schemas/session.renamed"
           },
           {
@@ -29428,6 +29579,11 @@
           },
           "subpath": {
             "$ref": "#/components/schemas/RelativePath"
+          },
+          "rootRevision": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
           },
           "metadata": {
             "$ref": "#/components/schemas/Session.Metadata"
@@ -31225,6 +31381,143 @@
         "required": ["_tag", "sessionID", "message"],
         "additionalProperties": false
       },
+      "SessionRoot.HistoryEntry": {
+        "type": "object",
+        "properties": {
+          "directory": {
+            "$ref": "#/components/schemas/AbsolutePath"
+          },
+          "selected": {
+            "type": "boolean"
+          },
+          "lastSeen": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string",
+                "enum": ["Infinity", "-Infinity", "NaN"]
+              }
+            ]
+          }
+        },
+        "required": ["directory", "selected", "lastSeen"],
+        "additionalProperties": false
+      },
+      "SessionRoot.Info": {
+        "type": "object",
+        "properties": {
+          "rootID": {
+            "$ref": "#/components/schemas/SessionRoot.RootID"
+          },
+          "rootKey": {
+            "$ref": "#/components/schemas/SessionRoot.RootKey"
+          },
+          "kind": {
+            "type": "string",
+            "enum": ["main", "reference"]
+          },
+          "aliases": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "configuredDirectory": {
+            "$ref": "#/components/schemas/AbsolutePath"
+          },
+          "baseDirectory": {
+            "$ref": "#/components/schemas/AbsolutePath"
+          },
+          "directory": {
+            "$ref": "#/components/schemas/AbsolutePath"
+          },
+          "projectID": {
+            "$ref": "#/components/schemas/Project.ID"
+          },
+          "display": {
+            "type": "string"
+          },
+          "baseName": {
+            "type": "string"
+          },
+          "worktreeName": {
+            "type": "string"
+          },
+          "isGit": {
+            "type": "boolean"
+          },
+          "history": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SessionRoot.HistoryEntry"
+            }
+          }
+        },
+        "required": [
+          "rootID",
+          "rootKey",
+          "kind",
+          "aliases",
+          "configuredDirectory",
+          "baseDirectory",
+          "directory",
+          "projectID",
+          "display",
+          "baseName",
+          "isGit",
+          "history"
+        ],
+        "additionalProperties": false
+      },
+      "SessionRoot.List": {
+        "type": "object",
+        "properties": {
+          "revision": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "roots": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SessionRoot.Info"
+            }
+          }
+        },
+        "required": ["revision", "roots"],
+        "additionalProperties": false
+      },
+      "SessionRoot.Response": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/SessionRoot.List"
+          }
+        },
+        "required": ["data"],
+        "additionalProperties": false
+      },
+      "SessionRoot.RootID": {
+        "type": "string"
+      },
+      "SessionRoot.RootKey": {
+        "type": "string"
+      },
+      "SessionRoot.SwitchPayload": {
+        "type": "object",
+        "properties": {
+          "rootID": {
+            "$ref": "#/components/schemas/SessionRoot.RootID"
+          },
+          "directory": {
+            "$ref": "#/components/schemas/AbsolutePath"
+          }
+        },
+        "required": ["rootID", "directory"],
+        "additionalProperties": false
+      },
       "SessionStats.Activity": {
         "type": "object",
         "properties": {
@@ -32249,6 +32542,9 @@
           },
           {
             "$ref": "#/components/schemas/session.moved"
+          },
+          {
+            "$ref": "#/components/schemas/session.root_selection.updated"
           },
           {
             "$ref": "#/components/schemas/session.renamed"
@@ -35768,6 +36064,11 @@
               },
               "subpath": {
                 "$ref": "#/components/schemas/RelativePath"
+              },
+              "rootRevision": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
               }
             },
             "required": ["sessionID", "location", "projectID"],
@@ -36260,6 +36561,66 @@
               }
             },
             "required": ["sessionID", "revert"],
+            "additionalProperties": false
+          }
+        },
+        "required": ["id", "created", "type", "durable", "data"],
+        "additionalProperties": false
+      },
+      "session.root_selection.updated": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/Event.ID"
+          },
+          "created": {
+            "type": "number"
+          },
+          "metadata": {
+            "type": "object"
+          },
+          "type": {
+            "type": "string",
+            "enum": ["session.root_selection.updated"]
+          },
+          "durable": {
+            "type": "object",
+            "properties": {
+              "aggregateID": {
+                "type": "string"
+              },
+              "seq": {
+                "$ref": "#/components/schemas/Event.Seq"
+              },
+              "version": {
+                "$ref": "#/components/schemas/Event.VersionEncoded_c77c5abcb68d"
+              }
+            },
+            "required": ["aggregateID", "seq", "version"],
+            "additionalProperties": false
+          },
+          "location": {
+            "$ref": "#/components/schemas/Location.Ref"
+          },
+          "data": {
+            "type": "object",
+            "properties": {
+              "sessionID": {
+                "$ref": "#/components/schemas/Session.ID"
+              },
+              "rootID": {
+                "type": "string"
+              },
+              "directory": {
+                "$ref": "#/components/schemas/AbsolutePath"
+              },
+              "rootRevision": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              }
+            },
+            "required": ["sessionID", "rootID", "directory", "rootRevision"],
             "additionalProperties": false
           }
         },
@@ -38173,6 +38534,10 @@
     {
       "name": "session",
       "description": "Experimental session routes."
+    },
+    {
+      "name": "session-root",
+      "description": "Session root and worktree selection routes."
     },
     {
       "name": "session",

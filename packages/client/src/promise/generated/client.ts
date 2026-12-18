@@ -109,6 +109,10 @@ import type {
   ExperimentalSessionInstructionsEntryRemoveOutput,
   ExperimentalSessionLogInput,
   ExperimentalSessionLogOutput,
+  ExperimentalServerSessionRootListInput,
+  ExperimentalServerSessionRootListOutput,
+  ExperimentalServerSessionRootSwitchInput,
+  ExperimentalServerSessionRootSwitchOutput,
   MessageListInput,
   MessageListOutput,
   ModelListInput,
@@ -1303,6 +1307,31 @@ export function make(options: ClientOptions) {
             },
             requestOptions,
           ),
+      },
+      "server.session-root": {
+        list: (input: ExperimentalServerSessionRootListInput, requestOptions?: RequestOptions) =>
+          request<{ readonly data: ExperimentalServerSessionRootListOutput }>(
+            {
+              method: "GET",
+              path: `/api/experimental/session-root/${encodeURIComponent(input.sessionID)}`,
+              successStatus: 200,
+              declaredStatuses: [400, 401, 404],
+              empty: false,
+            },
+            requestOptions,
+          ).then((value) => value.data),
+        switch: (input: ExperimentalServerSessionRootSwitchInput, requestOptions?: RequestOptions) =>
+          request<{ readonly data: ExperimentalServerSessionRootSwitchOutput }>(
+            {
+              method: "POST",
+              path: `/api/experimental/session-root/${encodeURIComponent(input.sessionID)}/switch`,
+              body: { rootID: input["rootID"], directory: input["directory"] },
+              successStatus: 200,
+              declaredStatuses: [400, 401, 404],
+              empty: false,
+            },
+            requestOptions,
+          ).then((value) => value.data),
       },
       generate: {
         text: (input: ExperimentalGenerateTextInput, requestOptions?: RequestOptions) =>
