@@ -611,14 +611,37 @@ fn change_tree(app: &App, p: &Pal, sid: &str, kinds: Rc<HashMap<String, String>>
                 }
                 let row = if dir {
                     let sid = sid_rows.clone();
+                    let id_click = id.clone();
                     row.on_press(move |s: &mut App, tx: &mut Tx| {
                         tx.instant();
-                        if let Some(open) = session_review(s, &sid).map(|sr| sr.tree.is_expanded(&id)) {
-                            s.expand_review_dir(&sid, &id, !open);
+                        if let Some(open) = session_review(s, &sid).map(|sr| sr.tree.is_expanded(&id_click)) {
+                            s.expand_review_dir(&sid, &id_click, !open);
                         }
                     })
                 } else {
                     picked(row, &pick, tr.id)
+                };
+                let row = if dir && tr.depth == 0 && id.starts_with('@')
+                    && let Some(view) = s.root_switch_view(&sid_rows, &id)
+                {
+                    let anchor = format!("review-root-switch-{}-{}", sid_rows, id.trim_start_matches('@'));
+                    let sid_menu = sid_rows.clone();
+                    let key_menu = id.clone();
+                    let switch = text(if view.can_switch { " ▾" } else { "" })
+                        .font(MONO_COUNT)
+                        .color(if view.can_switch { pal.muted } else { pal.faint })
+                        .label(if view.can_switch { opencode_i18n::t!("rune.files.root.worktree") } else { "" })
+                        .on_press(move |s: &mut App, tx: &mut Tx| {
+                            tx.instant();
+                            s.open_root_switch_menu(&sid_menu, &key_menu, &anchor, tx);
+                        });
+                    row.children(Some(
+                        rune::row().gap(4.0).align(rune::Align::Center).ml(6.0)
+                            .child(text(view.detail).font(MONO_COUNT).color(pal.faint))
+                            .child(switch),
+                    ))
+                } else {
+                    row
                 };
                 crate::open_in::context(row, tr.id.to_owned())
             },
