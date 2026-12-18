@@ -168,6 +168,8 @@ pub fn ensure_session_summary(host: &mut dyn ReviewHost, session_id: &str) {
 
 fn ensure_session_with_scope(host: &mut dyn ReviewHost, session_id: &str, scope: ReviewFetchScope) {
     let directory = host.session_directory(session_id).unwrap_or_default().to_owned();
+    let root_snapshot = host.session_root_snapshot(session_id).cloned();
+    let roots_revision = root_snapshot.as_ref().map(|list| list.revision).unwrap_or(0);
     let wrap = host.wrap_lines();
     let live_server = host.live_server().cloned();
     let server_base = live_server.as_ref().map_or("", |s| s.base.as_str());
@@ -206,7 +208,15 @@ fn ensure_session_with_scope(host: &mut dyn ReviewHost, session_id: &str, scope:
             waiting.remove(session_id);
             let (preferred_mode, expand_mode, rev) = (*diff_mode, *expand_mode, *revision);
             let sr = touch_session(sessions, session_seq, session_id);
-            let rebound = sr.bind_server(server_base);
+            let mut rebound = sr.bind_server(server_base);
+            if sr.root_revision != roots_revision || sr.root_directory != directory {
+                if sr.root_revision != 0 || !sr.root_directory.is_empty() {
+                    sr.clear_for_mode_switch();
+                }
+                sr.root_revision = roots_revision;
+                sr.root_directory = directory.clone();
+                rebound = true;
+            }
             let keep_multi = !rebound && is_multi_file(sr);
             let (diff_mode, expand_mode) = if !rebound && sr.payloads.is_full() {
                 (sr.diffs.mode(), sr.diffs.expand_mode())
@@ -277,6 +287,24 @@ fn ensure_session_with_scope(host: &mut dyn ReviewHost, session_id: &str, scope:
     prefetch_vcs(host, &directory);
     prefetch_references(host, &directory);
     if host.review().asked_covers(session_id, mode, rev, scope) { return; }
+    let main_hidden = root_snapshot
+        .as_ref()
+        .and_then(|list| list.roots.iter().find(|root| root.is_main()))
+        .map(|root| host.root_hidden_dirs(session_id, &root.root_id, &directory))
+        .unwrap_or_default();
+    let ref_hidden: HashMap<String, Vec<String>> = root_snapshot
+        .as_ref()
+        .map(|list| {
+            list.roots
+                .iter()
+                .filter(|root| !root.is_main())
+                .map(|root| {
+                    let hidden = host.root_hidden_dirs(session_id, &root.root_id, &directory);
+                    (root.root_id.clone(), hidden)
+                })
+                .collect()
+        })
+        .unwrap_or_default();
     let spec = {
         let review = host.review_mut();
         review.asked = Some((session_id.to_owned(), mode, rev, scope));
@@ -291,17 +319,32 @@ fn ensure_session_with_scope(host: &mut dyn ReviewHost, session_id: &str, scope:
         // Turn diffs are per session, not per directory: no reference roots there (Asa Q2).
         let refs: Vec<RefTarget> = if mode == ChangeMode::Turn {
             Vec::new()
+        } else if let Some(list) = &root_snapshot {
+            list.roots
+                .iter()
+                .filter(|root| !root.is_main())
+                .map(|root| RefTarget {
+                    name: root.display.clone(),
+                    directory: root.directory.clone(),
+                    hidden: ref_hidden.get(&root.root_id).cloned().unwrap_or_default(),
+                })
+                .collect()
         } else {
             review_refs(&review.refs, &directory)
                 .into_iter()
-                .map(|(name, directory)| RefTarget { name, directory })
+                .map(|(name, directory)| RefTarget { name, directory, hidden: Vec::new() })
                 .collect()
         };
         // Asa 3г: Git/Branch reviews always prefix every path with its root's display name,
         // the main root included; Turn keeps bare paths.
-        let prefix = (mode != ChangeMode::Turn).then(|| opencode_kit::references::main_display(&directory));
+        let prefix = (mode != ChangeMode::Turn).then(|| {
+            root_snapshot
+                .as_ref()
+                .and_then(|list| list.roots.iter().find(|root| root.is_main()).map(|root| root.display.clone()))
+                .unwrap_or_else(|| opencode_kit::references::main_display(&directory))
+        });
         ReviewFetchSpec {
-            session_id: session_id.to_owned(), directory, prefix, refs, mode, revision: rev, diff_mode,
+            session_id: session_id.to_owned(), directory, prefix, main_hidden, refs, mode, revision: rev, diff_mode,
             expand_mode, collapsed, active_path, find_query, narrow_open,
         }
     };

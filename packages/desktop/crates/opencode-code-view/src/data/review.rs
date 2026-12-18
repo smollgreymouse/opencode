@@ -80,6 +80,8 @@ pub struct ReviewFileMeta {
 pub struct RefTarget {
     pub name: String,
     pub directory: String,
+    /// Root-relative directories hidden from this root's diff (nested worktrees and other roots).
+    pub hidden: Vec<String>,
 }
 
 /// How a reference root's diff fetch went (a failed reference never fails the main root).
@@ -96,6 +98,8 @@ pub struct ReviewFetchSpec {
     /// the parsed change list before the tree, list and full payloads are built, so tree paths,
     /// docs, focus and narrow anchors all agree). `None` keeps the bare main-root paths.
     pub prefix: Option<String>,
+    /// Root-relative directories hidden from the main root's diff (nested worktrees and other roots).
+    pub main_hidden: Vec<String>,
     /// Reference roots fetched alongside the main root (Git/Branch modes; empty in Turn) and
     /// merged into the same parsed change list under their `@<name>/` prefixes.
     pub refs: Vec<RefTarget>,
@@ -355,6 +359,27 @@ fn prefix_change_list(parsed: &mut ChangeList, prefix: &str) {
     }
 }
 
+/// Whether a root-relative change path falls under a hidden directory prefix.
+fn hidden_path(path: &str, hidden: &[String]) -> bool {
+    hidden.iter().any(|dir| {
+        let dir = dir.trim_matches('/');
+        path == dir || path.strip_prefix(dir).is_some_and(|rest| rest.starts_with('/'))
+    })
+}
+
+/// Drops changed files, metadata and untracked folders inside hidden directories (nested
+/// worktrees and other logical roots), matching the Files tree's exclusion.
+fn filter_change_list(parsed: &mut ChangeList, hidden: &[String]) {
+    if hidden.is_empty() {
+        return;
+    }
+    let before = parsed.meta.len();
+    parsed.meta.retain(|meta| !hidden_path(&meta.path, hidden));
+    parsed.files.retain(|file| !hidden_path(file.path(), hidden));
+    parsed.folders.retain(|folder| !hidden_path(folder, hidden));
+    parsed.count = parsed.count.saturating_sub(before.saturating_sub(parsed.meta.len()));
+}
+
 /// Appends `other`'s already-prefixed `ChangeList` after `main`'s: metas re-indexed so their
 /// `listed` order follows the main root's, files and folder placeholders appended, counts summed.
 fn merge_change_list(main: &mut ChangeList, mut other: ChangeList) {
@@ -548,14 +573,20 @@ async fn fetch_live_review(server: &Server, spec: ReviewFetchSpec, scope: Review
             ChangeMode::Git => format!("/api/vcs/diff?{loc}&mode=working&untracked=folders&context={ctx}"),
         }
     };
-    let raw_diff = fetch_change_list(server, &diff_url(&spec.directory), scope).await;
+    let raw_diff = fetch_change_list(server, &diff_url(&spec.directory), scope)
+        .await
+        .map(|mut parsed| {
+            filter_change_list(&mut parsed, &spec.main_hidden);
+            parsed
+        });
     // Reference roots: each is read in the same mode and scope and merged under its `@name/`
     // prefix; a failed reference records its own state and never fails the main root.
     let mut ref_lists = Vec::with_capacity(spec.refs.len());
     let mut ref_states = Vec::with_capacity(spec.refs.len());
     for target in &spec.refs {
         match fetch_change_list(server, &diff_url(&target.directory), scope).await {
-            Ok(parsed) => {
+            Ok(mut parsed) => {
+                filter_change_list(&mut parsed, &target.hidden);
                 let count = parsed.count;
                 // A reference root with no changed files stays out of the diff tree: this is the
                 // changes view, and a root holding only untracked-folder placeholders is noise
