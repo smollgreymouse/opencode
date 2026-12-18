@@ -513,23 +513,11 @@ pub fn open_workspace_file_for_session(
     open_workspace_file_from(host, sid, path, preview, lines, steal_focus, OpenOrigin::Elsewhere, tx);
 }
 
-/// A bare workspace-relative path names a file of the main root: with a namespaced tree it
-/// becomes `@<main_display>/<path>` so tabs, documents, and tree selection share one id.
-fn canonical_open_path(host: &dyn FilesHost, sid: &str, path: &str) -> String {
-    if opencode_kit::references::parse_reference_path(path).is_some() || crate::data::is_outside(path) {
-        return path.to_owned();
-    }
-    let Some(main) = host.files().sessions.get(sid).and_then(|ws| ws.roots.first()) else {
-        return path.to_owned();
-    };
-    opencode_kit::references::format_reference_path(&main.display, path)
-}
-
 #[allow(clippy::too_many_arguments)]
 fn open_workspace_file_from(
     host: &mut dyn FilesHost, sid: &str, path: &str, preview: bool, lines: Option<(u32, u32)>, steal_focus: bool, origin: OpenOrigin, tx: &mut Tx,
 ) {
-    let canonical = canonical_open_path(host, sid, path);
+    let canonical = crate::references::canonical_open_path(host, sid, path);
     let path = canonical.as_str();
     // Local HTML opens the Files viewer's inert inline preview, not a browser pane tab. The
     // viewer keeps an explicit Open in browser action for a live page.
