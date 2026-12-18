@@ -197,24 +197,7 @@ pub(crate) fn review_refs(
     catalog: &opencode_kit::references::ReferenceCatalog,
     directory: &str,
 ) -> Vec<(String, String)> {
-    if directory.is_empty() {
-        return Vec::new();
-    }
-    let reserved = opencode_kit::references::main_display(directory);
-    let mut taken = vec![dir_key(directory)];
-    let mut out = Vec::new();
-    for (name, root) in opencode_kit::references::display_names(catalog.roots(), &reserved) {
-        let key = dir_key(&root.path);
-        let nested = taken.iter().any(|parent| {
-            key == *parent || key.strip_prefix(parent.as_str()).is_some_and(|rest| rest.starts_with('/'))
-        });
-        if nested {
-            continue;
-        }
-        taken.push(key);
-        out.push((name, root.path.clone()));
-    }
-    out
+    opencode_kit::references::panel_roots(catalog, directory)
 }
 
 /// The only inverse of the review path prefix: `@<root>/<rel>` → `(root, rel)`; `None` for a

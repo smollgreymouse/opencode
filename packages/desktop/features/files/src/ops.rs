@@ -245,6 +245,7 @@ pub fn ensure_workspace_files(host: &mut dyn FilesHost, session_id: &str) {
     // A session restored before the server has listed it has no folder yet: an empty
     // one would list the server's own working folder. It's asked again as it shows.
     let Some(directory) = live_dir(host, session_id) else { return };
+    crate::references::prefetch_references(host, &directory);
     let now = Instant::now();
     if host.files().sessions.get(session_id).is_some_and(|w| {
         w.matches_live_dir(&srv.base, &directory) && (w.tree_load.is_ready() || !w.tree_load.can_request_live(now))
