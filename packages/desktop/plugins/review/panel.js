@@ -467,6 +467,7 @@ function sidebar(env, view, sid, doc, marks, active, treeVer, side, compact) {
                 icon: "sliders",
                 label: env.I18n.T("ui.sessionReviewV2.sortRoots"),
                 help: env.I18n.T("ui.sessionReviewV2.sortRoots"),
+                menuTrigger: true,
                 onPress: async () => {
                     const items = [
                         {

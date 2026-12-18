@@ -328,6 +328,7 @@ impl crate::FilesPane {
             || self.fullscreen_video_needs_reconcile()
             || self.pending_dir_batches.get() > 0
             || self.downloads.has_pending()
+            || self.refs_asked.is_some()
             || self.reads.has_active()
             || !self.find_fetches.is_empty()
             || self.deferred_search.is_some()
