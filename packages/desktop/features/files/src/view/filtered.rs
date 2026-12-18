@@ -86,7 +86,8 @@ pub fn filtered_files_view_with_pick<H: FilesHost + 'static>(
                 let active = act_owned.as_deref() == Some(path.as_str());
                 let on = active || highlighted;
                 let trimmed = opencode_kit::path::trim(path);
-                let (dir, name) = opencode_kit::path::split(path);
+                let shown_path = trimmed.strip_prefix('@').unwrap_or(trimmed);
+                let (dir, name) = opencode_kit::path::split(shown_path);
                 let id: Rc<str> = Rc::from(path.as_str());
                 let (click_p, dbl_p) = (Rc::clone(&id), Rc::clone(&id));
                 let t = tree_icons::file(name);
@@ -95,7 +96,7 @@ pub fn filtered_files_view_with_pick<H: FilesHost + 'static>(
                 // `#6f6f6f` / `#a0a0a0`, selected or not), both `.text-12-medium`.
                 // Single head-elided rich text keeps the filename whole and flush against `dir/`
                 // instead of crushing `name` beside an un-shrunk directory prefix.
-                let shown = opencode_ui::one_line::one_line(trimmed).into_owned();
+                let shown = opencode_ui::one_line::one_line(shown_path).into_owned();
                 let label = if !dir.is_empty() && !name.is_empty() {
                     let dir_len = opencode_ui::one_line::one_line(dir).len();
                     rich(shown.clone(), vec![Span::new(dir_len, shown.len()).color(pal.v1_text_base)])

@@ -135,10 +135,19 @@ pub fn display_names<'a>(roots: &'a [LocalRoot], reserved: &str) -> Vec<(String,
     out
 }
 
+/// One reference root a panel shows: its unique display name, its stable config alias, and its
+/// server-resolved absolute path.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PanelRoot {
+    pub display: String,
+    pub alias: String,
+    pub path: String,
+}
+
 /// The panel roots for `directory`: the catalog's local roots minus any nested inside an
-/// earlier root (the main directory first, then config order — Asa Q2), as `(display, dir)`
-/// pairs. Reference displays are unique against the main root's display name.
-pub fn panel_roots(catalog: &ReferenceCatalog, directory: &str) -> Vec<(String, String)> {
+/// earlier root (the main directory first, then config order — Asa Q2). Reference displays are
+/// unique against the main root's display name.
+pub fn panel_root_list(catalog: &ReferenceCatalog, directory: &str) -> Vec<PanelRoot> {
     if directory.is_empty() {
         return Vec::new();
     }
@@ -165,9 +174,17 @@ pub fn panel_roots(catalog: &ReferenceCatalog, directory: &str) -> Vec<(String, 
             continue;
         }
         taken.push(root_key);
-        out.push((name, root.path.clone()));
+        out.push(PanelRoot { display: name, alias: root.name.clone(), path: root.path.clone() });
     }
     out
+}
+
+/// The panel roots for `directory` as `(display, dir)` pairs.
+pub fn panel_roots(catalog: &ReferenceCatalog, directory: &str) -> Vec<(String, String)> {
+    panel_root_list(catalog, directory)
+        .into_iter()
+        .map(|root| (root.display, root.path))
+        .collect()
 }
 
 /// The canonical panel path of a file under reference `alias`: `@<alias>/<rel>` (an empty `rel`

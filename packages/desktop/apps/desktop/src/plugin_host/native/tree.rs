@@ -216,20 +216,49 @@ pub(super) fn make_model(ctx: &mut HostCtx<'_>, kind: TreeKind, root: Option<&st
         });
     }
 
-    // The review tree's root ordering (`"main-first"` | `"name"`), set from the panel's sort menu.
+    // Root folder ordering (`"main-first"` | `"name"`), set from the panel's sort menu.
     let k_sort = kind.clone();
     method(ctx, obj, "SetRootSort", move |ctx, args| {
         let sort = arg_str(ctx, args, 0)?.to_owned();
-        let TreeKind::Diff { sid } = &k_sort else { return Ok(Val::UNDEFINED) };
-        let sid = sid.clone();
+        let (sid, workspace) = match &k_sort {
+            TreeKind::Workspace { sid } => (sid.clone(), true),
+            TreeKind::Diff { sid } => (sid.clone(), false),
+            TreeKind::CustomDiff { .. } => return Ok(Val::UNDEFINED),
+        };
         with_app("FileTreeModel", |app| {
             app.later(Box::new(move |s: &mut App, tx: &mut Tx| {
                 tx.instant();
-                crate::review::set_root_sort(s, &sid, &sort);
+                if workspace {
+                    crate::files::set_root_sort(s, &sid, &sort);
+                } else {
+                    crate::review::set_root_sort(s, &sid, &sort);
+                }
             }));
             Ok(())
         })?;
         Ok(Val::UNDEFINED)
+    });
+
+    // The Workspace tree's root folder ids (`@<display>`), for the panel's expand/collapse-all
+    // buttons; empty for other tree kinds.
+    let k_roots = kind.clone();
+    method(ctx, obj, "RootIds", move |ctx, _| {
+        let ids: Vec<String> = match &k_roots {
+            TreeKind::Workspace { sid } => with_app("FileTreeModel.RootIds", |app| {
+                cx::read(Dep::FilesTree(sid.clone()));
+                Ok(app
+                    .kernel
+                    .slots
+                    .get(&crate::files::FILES)
+                    .sessions
+                    .get(sid)
+                    .map(|w| w.roots.iter().map(|root| root.root_id()).collect())
+                    .unwrap_or_default())
+            })?,
+            TreeKind::Diff { .. } | TreeKind::CustomDiff { .. } => Vec::new(),
+        };
+        let items: Vec<Val> = ids.iter().map(|id| ctx.new_str(id)).collect();
+        Ok(ctx.new_array_from(&items))
     });
 
     let k_rev = kind.clone();
@@ -532,9 +561,8 @@ pub(crate) fn view_impl(app: &App, p: &Pal, args: crate::files::split::FileTreeA
 fn workspace(app: &App, p: &Pal, sid: &str, narrow: bool, width: f32, kinds: Rc<HashMap<String, String>>, selected: Option<String>, filter: &str, pick: Option<crate::files::split::TreePickAttach>) -> El {
     if narrow {
         let project = app.session(sid).map(|s| s.project.clone()).unwrap_or_default();
-        let server = app.comment_server_for_session(sid);
         let notes: Rc<dyn crate::code_view::notes::LineNotes<App>> =
-            crate::line_comments::host::Notes::new(server, sid, crate::line_comments::Surface::Files);
+            crate::line_comments::files_notes(app, sid, crate::line_comments::Surface::Files);
         return crate::files::narrow::view(app, p, sid, &project, width, Some(notes));
     }
     let ws = app.kernel.slots.get(&crate::files::FILES).session_or_empty(sid);
