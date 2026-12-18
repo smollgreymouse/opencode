@@ -770,7 +770,11 @@ pub fn dialog_view<H: SettingsHost + PopupHost + 'static>(s: &H, p: &Pal, cx: &r
         .modal_tx(true, |s: &mut H, tx: &mut Tx| close_edit_dialog(s, tx))
         .child(
             row().key("project-edit-header").w_full().padding(16.0).gap(8.0).center_y()
-                .child(text(title).font(opencode_ui::dialog::TITLE).color(p.text).grow(1.0))
+                .child(
+                    col().grow(1.0).shrink().min_w(0.0).gap(2.0)
+                        .child(text(title).font(opencode_ui::dialog::TITLE).color(p.text))
+                        .child(text(super::projects::name(&x)).font(COPY).color(p.muted).truncate()),
+                )
                 .child(close),
         )
         .child(rune::hairline(p.border).w_full())
