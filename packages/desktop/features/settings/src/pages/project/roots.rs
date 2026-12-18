@@ -150,7 +150,14 @@ fn save<H: SettingsHost + 'static>(s: &mut H, tx: &mut Tx) {
         return;
     }
     let (id, dir) = (st.project_id.clone(), st.dir.clone());
-    if !matches!(&s.settings_pages().page, Page::Project(page_dir, Tab::Roots) if page_dir == &dir) {
+    let page_roots = matches!(&s.settings_pages().page, Page::Project(page_dir, Tab::Roots) if page_dir == &dir);
+    let dialog_roots = s
+        .settings_pages()
+        .project
+        .edit_dialog
+        .as_ref()
+        .is_some_and(|d| d.dir == dir && d.tab == Tab::Roots);
+    if !page_roots && !dialog_roots {
         return;
     }
     let references: Vec<Value> = st
@@ -177,31 +184,28 @@ fn save<H: SettingsHost + 'static>(s: &mut H, tx: &mut Tx) {
 }
 
 fn text_button<H: SettingsHost + 'static>(p: &Pal, key: String, label: String, run: impl Fn(&mut H, &mut Tx) + 'static) -> El {
-    text(label.clone())
-        .key(key)
-        .role("button")
-        .label(label)
-        .font(LABEL)
-        .color(p.muted)
-        .h(28.0)
-        .px(8.0)
-        .radius(6.0)
-        .cursor(rune::Cursor::Pointer)
-        .hover(p.hover)
-        .press(p.pressed)
+    widgets::button(label, ButtonVariant::GhostMuted)
         .on_press(move |s: &mut H, tx: &mut Tx| run(s, tx))
+        .build(&kit(p))
+        .key(key)
 }
 
 /// The Roots tab body: managed roots editor, add/save actions and any save error.
 pub(crate) fn view<H: SettingsHost + 'static>(s: &H, p: &Pal, x: &Project) -> El {
+    let title = t!("project.settings.roots.title");
+    let desc = t!("project.settings.roots.description");
+    page(p, "settings-project-roots-page", header_with(p, &title, &desc, None), body(s, p, x))
+}
+
+/// The Roots editor without the page header, shared by the tab and the Edit project modal.
+pub(crate) fn body<H: SettingsHost + 'static>(s: &H, p: &Pal, x: &Project) -> El {
     let st = &s.settings_pages().project.roots;
     let _ = x;
     let save_button = widgets::button(t!("project.settings.roots.save"), ButtonVariant::Neutral)
         .on_press(|s: &mut H, tx: &mut Tx| save(s, tx))
         .build(&kit(p));
-    let title = t!("project.settings.roots.title");
-    let desc = t!("project.settings.roots.description");
-    let mut body = col().key("settings-project-roots-page").w_full().gap(16.0);
+    let mut body = col().key("settings-project-roots-body").w_full().padding(16.0).gap(16.0)
+        .child(text(t!("project.settings.roots.description")).font(COPY).color(p.muted).wrap());
     let mut card = col()
         .key("settings-project-roots-list")
         .w_full()
@@ -262,12 +266,15 @@ pub(crate) fn view<H: SettingsHost + 'static>(s: &H, p: &Pal, x: &Project) -> El
         }
     }
     body = body.child(card);
-    let actions = row().w_full().gap(8.0).align(Align::Center).child(
-        widgets::button(t!("project.settings.roots.add"), ButtonVariant::Neutral)
-            .icon(&ic::PLUS)
-            .on_press(|s: &mut H, tx: &mut Tx| add_folder(s, tx))
-            .build(&kit(p)),
-    );
+    let actions = row().w_full().gap(8.0).align(Align::Center)
+        .child(
+            widgets::button(t!("project.settings.roots.add"), ButtonVariant::Neutral)
+                .icon(&ic::PLUS)
+                .on_press(|s: &mut H, tx: &mut Tx| add_folder(s, tx))
+                .build(&kit(p)),
+        )
+        .child(rune::spacer())
+        .child(save_button);
     body = body.child(actions);
     if st.saving {
         body = body.child(text(t!("project.settings.roots.saving")).font(COPY).color(p.muted));
@@ -282,5 +289,5 @@ pub(crate) fn view<H: SettingsHost + 'static>(s: &H, p: &Pal, x: &Project) -> El
                 .wrap(),
         );
     }
-    page(p, "settings-project-roots-page", header_with(p, &title, &desc, Some(save_button)), body)
+    body
 }
