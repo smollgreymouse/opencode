@@ -1,8 +1,8 @@
 {
   "version": "7",
   "dialect": "sqlite",
-  "id": "48ae2fb8-e2ed-4439-97b7-143c150c4f17",
-  "prevIds": ["31328d57-9368-4733-a5fb-37f9ae814dda"],
+  "id": "855b1ae4-d577-4a9a-ab53-90a4e21774ce",
+  "prevIds": ["48ae2fb8-e2ed-4439-97b7-143c150c4f17"],
   "ddl": [
     {
       "name": "account_state",
@@ -78,6 +78,10 @@
     },
     {
       "name": "project",
+      "entityType": "tables"
+    },
+    {
+      "name": "session_root_state",
       "entityType": "tables"
     },
     {
@@ -1652,6 +1656,56 @@
       "generated": null,
       "name": "session_id",
       "entityType": "columns",
+      "table": "session_root_state"
+    },
+    {
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "root_id",
+      "entityType": "columns",
+      "table": "session_root_state"
+    },
+    {
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "directory",
+      "entityType": "columns",
+      "table": "session_root_state"
+    },
+    {
+      "type": "integer",
+      "notNull": true,
+      "autoincrement": false,
+      "default": "false",
+      "generated": null,
+      "name": "selected",
+      "entityType": "columns",
+      "table": "session_root_state"
+    },
+    {
+      "type": "integer",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "last_seen",
+      "entityType": "columns",
+      "table": "session_root_state"
+    },
+    {
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "session_id",
+      "entityType": "columns",
       "table": "blob_ref_v2"
     },
     {
@@ -2745,6 +2799,16 @@
       "table": "session_v2"
     },
     {
+      "type": "integer",
+      "notNull": true,
+      "autoincrement": false,
+      "default": "0",
+      "generated": null,
+      "name": "root_revision",
+      "entityType": "columns",
+      "table": "session_v2"
+    },
+    {
       "type": "text",
       "notNull": false,
       "autoincrement": false,
@@ -3028,6 +3092,17 @@
       "onUpdate": "NO ACTION",
       "onDelete": "CASCADE",
       "nameExplicit": false,
+      "name": "fk_session_root_state_session_id_session_v2_id_fk",
+      "entityType": "fks",
+      "table": "session_root_state"
+    },
+    {
+      "columns": ["session_id"],
+      "tableTo": "session_v2",
+      "columnsTo": ["id"],
+      "onUpdate": "NO ACTION",
+      "onDelete": "CASCADE",
+      "nameExplicit": false,
       "name": "fk_blob_ref_v2_session_id_session_v2_id_fk",
       "entityType": "fks",
       "table": "blob_ref_v2"
@@ -3206,6 +3281,13 @@
       "name": "project_directory_pk",
       "entityType": "pks",
       "table": "project_directory"
+    },
+    {
+      "columns": ["session_id", "root_id", "directory"],
+      "nameExplicit": false,
+      "name": "session_root_state_pk",
+      "entityType": "pks",
+      "table": "session_root_state"
     },
     {
       "columns": ["session_id", "message_id", "blob_id"],
