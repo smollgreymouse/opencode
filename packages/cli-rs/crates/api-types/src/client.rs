@@ -1324,6 +1324,9 @@ pub fn project_update(input: &ProjectUpdateInput) -> Call<ProjectUpdateOutput> {
     if let Some(value) = &input.commands {
         call.field("commands", value);
     }
+    if let Some(value) = &input.experimental {
+        call.field("experimental", value);
+    }
     call
 }
 
@@ -3286,6 +3289,7 @@ pub fn probe(name: &str, input: &serde_json::Value) -> Option<Result<Call<serde_
                 name: field(input, "name")?,
                 icon: field(input, "icon")?,
                 commands: field(input, "commands")?,
+                experimental: field(input, "experimental")?,
             })
             .cast())
         })()),

@@ -1,7 +1,7 @@
 import { Project } from "@opencode/schema/project"
 import { Schema, SchemaGetter, Struct } from "effect"
 import { HttpApiEndpoint, HttpApiGroup, OpenApi } from "effect/http-api"
-import { ProjectNotFoundError } from "../errors.js"
+import { InvalidRequestError, ProjectNotFoundError } from "../errors.js"
 
 const root = "/api/project"
 const UpdatePayload = Schema.Struct(Struct.omit(Project.UpdateInput.fields, ["projectID"]))
@@ -34,12 +34,13 @@ export const ProjectGroup = HttpApiGroup.make("server.project")
       params: { projectID: Project.ID },
       payload: UpdatePayload,
       success: Project.Info,
-      error: ProjectNotFoundError,
+      error: [ProjectNotFoundError, InvalidRequestError],
     }).annotateMerge(
       OpenApi.annotations({
         identifier: "project.update",
         summary: "Update project",
-        description: "Update the project canonical directory, display metadata, and workspace commands.",
+        description:
+          "Update the project canonical directory, display metadata, workspace commands, and experimental managed reference roots.",
       }),
     ),
   )

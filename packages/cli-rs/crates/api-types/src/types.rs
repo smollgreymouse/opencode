@@ -8378,6 +8378,20 @@ pub struct ProjectCommands {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct ProjectManagedReference {
+    pub name: String,
+    pub path: AbsolutePath,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct ProjectExperimental {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub references: Option<Vec<ProjectManagedReference>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct ProjectTime {
     pub created: i64,
     pub updated: i64,
@@ -8398,6 +8412,8 @@ pub struct Project {
     pub icon: Option<ProjectIcon>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub commands: Option<ProjectCommands>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub experimental: Option<ProjectExperimental>,
     pub time: ProjectTime,
     pub sandboxes: Vec<String>,
 }
@@ -8413,6 +8429,7 @@ pub struct ProjectUpdateInput {
     pub name: Option<String>,
     pub icon: Option<ProjectIcon>,
     pub commands: Option<ProjectCommands>,
+    pub experimental: Option<ProjectExperimental>,
 }
 
 /// Output of `Client::project_update`.
@@ -9104,6 +9121,8 @@ pub struct ProjectUpdatedData {
     pub icon: Option<ProjectIcon>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub commands: Option<ProjectCommands>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub experimental: Option<ProjectExperimental>,
     pub time: ProjectTime,
     pub sandboxes: Vec<String>,
 }
