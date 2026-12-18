@@ -13,6 +13,9 @@ export type Current = typeof Current.Type
 export const Info = Project.Info
 export interface Info extends Schema.Schema.Type<typeof Info> {}
 
+export const ManagedReference = Project.ManagedReference
+export type ManagedReference = typeof ManagedReference.Type
+
 export const UpdateInput = Project.UpdateInput
 export type UpdateInput = typeof UpdateInput.Type
 
