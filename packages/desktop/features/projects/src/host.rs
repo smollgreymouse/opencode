@@ -187,6 +187,10 @@ pub trait ProjectsHost: opencode_kernel::AppEnv + opencode_kernel::AppOverlays {
     fn open_settings_project(&mut self, dir: &str, tx: &mut Tx) {
         let _ = (dir, tx);
     }
+    /// Navigates Settings to the newly created project's Roots editor for `dir`.
+    fn open_settings_project_roots(&mut self, dir: &str, tx: &mut Tx) {
+        self.open_settings_project(dir, tx);
+    }
 
     // --- Multi-server runtime & health ---
 
