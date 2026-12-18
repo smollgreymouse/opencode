@@ -270,8 +270,7 @@ impl LineCommentsHost for App {
                 self.open_review_for_session(sid, None, None, Some(doc.as_str()), None, tx);
             }
             _ => {
-                let doc = files_doc_path(self, sid, path);
-                self.open_workspace_file_source(sid, &doc, false, None, false, tx);
+                open_files_comment_source(self, sid, path, tx);
             }
         }
     }
@@ -595,6 +594,44 @@ pub(crate) fn files_doc_path(s: &App, sid: &str, key: &str) -> String {
     }
     let main = opencode_kit::references::main_display(&directory);
     opencode_kit::references::format_reference_path(&main, key)
+}
+
+/// Whether a Files session's reference catalog is loaded enough to map a canonical
+/// `@configAlias/rel` key to its `@display/rel` document path.
+fn files_ref_roots_ready(s: &App, sid: &str) -> bool {
+    let Some(directory) = s.session_untracked(sid).map(|info| info.directory.clone()).filter(|dir| !dir.is_empty()) else {
+        return false;
+    };
+    let files = s.kernel.slots.untracked(&crate::files::FILES);
+    if files.sessions.get(sid).is_some_and(|ws| ws.roots.iter().any(|root| root.alias.is_some())) {
+        return true;
+    }
+    files.refs_match_directory(&directory) && (files.refs.is_ready() || !files.refs.roots().is_empty())
+}
+
+/// Opens the source file of a File-surface comment card. A reference key (`@configAlias/rel`)
+/// opened before the session's reference catalog loaded waits a few frames for the catalog:
+/// the Files tree prefetch is requested now, and the open runs once the alias→display mapping
+/// exists (or after the bounded wait, falling back to the raw key).
+fn open_files_comment_source(s: &mut App, sid: &str, key: &str, tx: &mut Tx) {
+    if opencode_kit::references::parse_reference_path(key).is_some() && !files_ref_roots_ready(s, sid) {
+        s.ensure_workspace_files(sid);
+        schedule_files_comment_open(s, sid.to_owned(), key.to_owned(), 0);
+        return;
+    }
+    let doc = files_doc_path(s, sid, key);
+    s.open_workspace_file_source(sid, &doc, false, None, false, tx);
+}
+
+fn schedule_files_comment_open(s: &mut App, sid: String, key: String, attempt: u32) {
+    s.later(Box::new(move |s, tx| {
+        if attempt < 300 && !files_ref_roots_ready(s, &sid) {
+            schedule_files_comment_open(s, sid.clone(), key.clone(), attempt + 1);
+            return;
+        }
+        let doc = files_doc_path(s, &sid, &key);
+        s.open_workspace_file_source(&sid, &doc, false, None, false, tx);
+    }));
 }
 
 /// Notes for a review surface: its view paths (`@root/rel`) map into canonical annotation keys
