@@ -1031,6 +1031,9 @@ declare module "opencode:plugin" {
 
   export type AbsolutePath = string
 
+  /** Absolute local directory path of the reference root */
+  export type AbsolutePath1 = string
+
   export type AgentColor = string
 
   export type AgentID = string
@@ -3002,6 +3005,7 @@ declare module "opencode:plugin" {
     name?: string
     icon?: ProjectIcon
     commands?: ProjectCommands
+    experimental?: ProjectExperimental
     time: ProjectTime
     sandboxes: string[]
   }
@@ -3010,12 +3014,22 @@ declare module "opencode:plugin" {
     start?: string
   }
 
+  export type ProjectExperimental = {
+    references?: ProjectManagedReference[]
+  }
+
   export type ProjectID = string
 
   export type ProjectIcon = {
     url?: string
     override?: string
     color?: string
+  }
+
+  export type ProjectManagedReference = {
+    name: string
+    path: AbsolutePath1
+    description?: string
   }
 
   export type ProjectTime = {
@@ -3032,6 +3046,7 @@ declare module "opencode:plugin" {
     name?: string
     icon?: ProjectIcon
     commands?: ProjectCommands
+    experimental?: ProjectExperimental
     time: ProjectTime
     sandboxes: string[]
   }>
@@ -5785,6 +5800,7 @@ declare module "opencode:plugin" {
         name?: string
         icon?: ProjectIcon
         commands?: ProjectCommands
+        experimental?: ProjectExperimental
       }) => Promise<Project>
     }
     provider: {
