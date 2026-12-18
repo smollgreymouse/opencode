@@ -686,6 +686,19 @@ pub trait ReviewHost: opencode_kernel::AppEnv {
     fn route_matches_server(&self) -> bool { true }
 
     fn session_directory(&self, sid: &str) -> Option<&str>;
+    fn session_root_snapshot(&self, _sid: &str) -> Option<&opencode_kit::references::SessionRootList> {
+        None
+    }
+    fn ensure_session_roots(&mut self, _sid: &str) {}
+    fn root_switch_view(&self, _sid: &str, _root_key: &str) -> Option<opencode_kit::references::RootSwitchView> {
+        None
+    }
+    fn open_root_switch_menu(&mut self, _sid: &str, _root_key: &str, _anchor: &str, _tx: &mut Tx) {}
+    /// Relative directory prefixes inside a root's selected tree that belong to other roots or
+    /// worktree inventories and must stay hidden from the parent diff.
+    fn root_hidden_dirs(&self, _sid: &str, _root_key: &str, _directory: &str) -> Vec<String> {
+        Vec::new()
+    }
     fn session_project_root(&self, sid: &str) -> Option<String> { self.session_directory(sid).map(str::to_owned) }
     fn live_server(&self) -> Option<&Server>;
     fn fixture_root(&self) -> Option<&Value> { None }

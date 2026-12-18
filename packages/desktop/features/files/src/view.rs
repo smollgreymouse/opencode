@@ -6,6 +6,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::{Rc, Weak};
 
+use opencode_i18n::t;
 use opencode_ui::keymap::Bind;
 use opencode_ui::panel_chrome as chrome;
 use opencode_ui::popup::{Item, Menu};
@@ -276,6 +277,7 @@ fn render_tree_row(
     i: usize,
     raw: usize,
     attach_pick: &dyn Fn(El, Rc<str>, bool) -> El,
+    attach_root: fn(&dyn FilesHost, &Pal, El, &str, &str) -> El,
     attach_ctx: fn(El, Rc<str>) -> El,
 ) -> El {
     let Some(w) = s.files().sessions.get(ctx.sid) else {
@@ -314,6 +316,7 @@ fn render_tree_row(
     };
     let r = attach_pick(r, Rc::clone(&id), is_dir);
     let r = r.children(status.map(|st| chrome::change_letter(ctx.pal, st).ml(6.0)));
+    let r = if is_dir && tr.depth == 0 && id.starts_with('@') { attach_root(s, ctx.pal, r, ctx.sid, &id) } else { r };
     attach_ctx(r, id)
 }
 
@@ -348,11 +351,36 @@ fn attach_default_tree_pick<H: FilesHost + 'static>(r: El, sid: &str, id: Rc<str
 }
 
 #[inline(never)]
+fn attach_root_switch<H: FilesHost + 'static>(s: &dyn FilesHost, pal: &Pal, r: El, sid: &str, root_key: &str) -> El {
+    let Some(view) = s.root_switch_view(sid, root_key) else { return r };
+    let anchor = format!("files-root-switch-{}-{}", sid, root_key.trim_start_matches('@'));
+    let sid_menu = sid.to_owned();
+    let key_menu = root_key.to_owned();
+    let switch = text(if view.can_switch { " ▾" } else { "" })
+        .font(UI_SMALL)
+        .color(if view.can_switch { pal.muted } else { pal.faint })
+        .label(if view.can_switch { t!("rune.files.root.worktree") } else { "" })
+        .on_press(move |s: &mut H, tx: &mut Tx| {
+            tx.instant();
+            s.open_root_switch_menu(&sid_menu, &key_menu, &anchor, tx);
+        });
+    r.children(Some(
+        rune::row()
+            .gap(4.0)
+            .align(rune::Align::Center)
+            .ml(6.0)
+            .child(text(view.detail).font(UI_SMALL).color(pal.faint).truncate())
+            .child(switch),
+    ))
+}
+
+#[inline(never)]
 fn build_tree_row_at(
     s: &dyn FilesHost,
     st: &TreeRowState,
     i: usize,
     attach_default_pick: fn(El, &str, Rc<str>, bool) -> El,
+    attach_root: fn(&dyn FilesHost, &Pal, El, &str, &str) -> El,
     attach_ctx: fn(El, Rc<str>) -> El,
 ) -> El {
     let ctx = TreeRowCtx {
@@ -373,6 +401,7 @@ fn build_tree_row_at(
             }
             attach_default_pick(r, &st.sid, id, is_dir)
         },
+        attach_root,
         attach_ctx,
     )
 }
@@ -386,7 +415,8 @@ mod tree_ops {
 
     use super::{
         TREE_ROW_H, TreeRowState, attach_default_tree_pick, attach_open_in_context,
-        attach_tree_width, build_tree_row_at, emit_tree_row_key, tree_key, tree_scroll,
+        attach_root_switch, attach_tree_width, build_tree_row_at, emit_tree_row_key, tree_key,
+        tree_scroll,
     };
     use crate::FilesHost;
 
@@ -431,6 +461,7 @@ mod tree_ops {
                             &state,
                             i,
                             attach_default_tree_pick::<H>,
+                            attach_root_switch::<H>,
                             attach_open_in_context::<H>,
                         )
                     },

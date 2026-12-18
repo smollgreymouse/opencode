@@ -27,6 +27,26 @@ impl ReviewHost for App {
     }
     crate::kernel::impl_app_spawn_reply_job!(ReviewJob, execute_job, apply_reply);
 
+    fn session_root_snapshot(&self, sid: &str) -> Option<&opencode_kit::references::SessionRootList> {
+        crate::App::session_root_snapshot(self, sid)
+    }
+
+    fn ensure_session_roots(&mut self, sid: &str) {
+        crate::App::ensure_session_roots(self, sid);
+    }
+
+    fn root_switch_view(&self, sid: &str, root_key: &str) -> Option<opencode_kit::references::RootSwitchView> {
+        crate::App::root_switch_view(self, sid, root_key)
+    }
+
+    fn open_root_switch_menu(&mut self, sid: &str, root_key: &str, anchor: &str, tx: &mut Tx) {
+        crate::App::open_root_switch_menu(self, sid, root_key, anchor, tx);
+    }
+
+    fn root_hidden_dirs(&self, sid: &str, root_key: &str, directory: &str) -> Vec<String> {
+        crate::workspace::roots::hidden_root_dirs(self, sid, root_key, directory)
+    }
+
     fn server_jobs_token(&self) -> Option<std::sync::Weak<()>> {
         Some(App::server_jobs_token(self))
     }

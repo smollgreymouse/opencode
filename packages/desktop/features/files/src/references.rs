@@ -29,6 +29,11 @@ pub struct FileRoot {
     pub display: String,
     pub alias: Option<String>,
     pub dir: String,
+    pub api_id: String,
+    pub root_key: String,
+    pub base_name: String,
+    pub worktree_name: Option<String>,
+    pub aliases: Vec<String>,
 }
 
 impl FileRoot {
@@ -54,10 +59,37 @@ pub struct ResolvedPath {
 /// to this session's `(server, directory)`.
 pub(crate) fn session_roots(host: &dyn FilesHost, sid: &str) -> Vec<FileRoot> {
     let Some(dir) = host.session_directory(sid).filter(|d| !d.is_empty()) else { return Vec::new() };
+    if let Some(list) = host.session_root_snapshot(sid)
+        && !list.roots.is_empty()
+    {
+        let roots: Vec<FileRoot> = list
+            .roots
+            .iter()
+            .map(|root| FileRoot {
+                display: root.display.clone(),
+                alias: if root.is_main() { None } else { root.aliases.first().cloned() },
+                dir: root.directory.clone(),
+                api_id: root.root_id.clone(),
+                root_key: root.root_key.clone(),
+                base_name: root.base_name.clone(),
+                worktree_name: root.worktree_name.clone(),
+                aliases: root.aliases.clone(),
+            })
+            .collect();
+        if !roots.is_empty() {
+            return roots;
+        }
+    }
+    let main_display = references::main_display(dir);
     let main = FileRoot {
-        display: references::main_display(dir),
+        display: main_display.clone(),
         alias: None,
         dir: dir.to_owned(),
+        api_id: "main".to_owned(),
+        root_key: "main".to_owned(),
+        base_name: main_display,
+        worktree_name: None,
+        aliases: Vec::new(),
     };
     let matching = host.live_server().is_some_and(|srv| {
         host.files().refs_key.as_ref().is_some_and(|(base, key_dir)| {
@@ -67,10 +99,16 @@ pub(crate) fn session_roots(host: &dyn FilesHost, sid: &str) -> Vec<FileRoot> {
     if matching && !host.files().refs.roots().is_empty() {
         let mut roots = vec![main];
         for root in references::panel_root_list(&host.files().refs, dir) {
+            let base = references::main_display(&root.path);
             roots.push(FileRoot {
                 display: root.display,
-                alias: Some(root.alias),
+                alias: Some(root.alias.clone()),
                 dir: root.path,
+                api_id: format!("ref-{}", root.alias),
+                root_key: root.alias.clone(),
+                base_name: base,
+                worktree_name: None,
+                aliases: vec![root.alias],
             });
         }
         return roots;
@@ -96,7 +134,9 @@ pub(crate) fn sync_roots(host: &mut dyn FilesHost, sid: &str) -> bool {
     if computed.is_empty() {
         return false;
     }
+    let revision = host.session_root_snapshot(sid).map(|list| list.revision).unwrap_or(0);
     let ws = host.files_mut().sessions.entry(sid.to_owned()).or_default();
+    ws.roots_revision = revision;
     if ws.roots == computed {
         return false;
     }
