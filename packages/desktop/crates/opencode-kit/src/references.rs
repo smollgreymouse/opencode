@@ -135,6 +135,41 @@ pub fn display_names<'a>(roots: &'a [LocalRoot], reserved: &str) -> Vec<(String,
     out
 }
 
+/// The panel roots for `directory`: the catalog's local roots minus any nested inside an
+/// earlier root (the main directory first, then config order — Asa Q2), as `(display, dir)`
+/// pairs. Reference displays are unique against the main root's display name.
+pub fn panel_roots(catalog: &ReferenceCatalog, directory: &str) -> Vec<(String, String)> {
+    if directory.is_empty() {
+        return Vec::new();
+    }
+    let reserved = main_display(directory);
+    let key = |dir: &str| {
+        let trimmed = crate::path::trim(dir);
+        if crate::path::windows(trimmed) {
+            trimmed.replace('\\', "/").to_ascii_lowercase()
+        } else {
+            trimmed.to_owned()
+        }
+    };
+    let mut taken = vec![key(directory)];
+    let mut out = Vec::new();
+    for (name, root) in display_names(catalog.roots(), &reserved) {
+        let root_key = key(&root.path);
+        let nested = taken.iter().any(|parent| {
+            root_key == *parent
+                || root_key
+                    .strip_prefix(parent.as_str())
+                    .is_some_and(|rest| rest.starts_with('/'))
+        });
+        if nested {
+            continue;
+        }
+        taken.push(root_key);
+        out.push((name, root.path.clone()));
+    }
+    out
+}
+
 /// The canonical panel path of a file under reference `alias`: `@<alias>/<rel>` (an empty `rel`
 /// names the root itself). Server aliases never contain `/`, whitespace, a backtick, or a comma
 /// (`validAlias`, config/plugin/reference.ts:54), so the first `/` after `@` always ends the
