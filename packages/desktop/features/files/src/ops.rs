@@ -79,6 +79,7 @@ pub(crate) fn spawn_root_load(
         invalidate_roots(&srv, &directory, &roots);
     }
     let had_pdfs = host.files_untracked().sessions.get(sid).is_some_and(|w| !w.pdfs.is_empty());
+    crate::references::prefetch_references(host, &directory);
     let batch_gen = path_index::prepare_root_load(host.files_mut(), sid, &srv.base, &directory, event);
     let roots_changed = crate::references::sync_roots(host, sid);
     if had_pdfs && host.files_untracked().sessions.get(sid).is_none_or(|w| w.pdfs.is_empty()) {
@@ -87,6 +88,7 @@ pub(crate) fn spawn_root_load(
     let Some(batch_gen) = batch_gen else {
         if roots_changed {
             crate::references::spawn_added_roots(host, sid);
+            crate::references::rebuild_ready_tree(host, sid);
         }
         return false;
     };
@@ -198,6 +200,7 @@ pub fn ensure_workspace_files(host: &mut dyn FilesHost, session_id: &str) {
     }) {
         if roots_changed {
             crate::references::spawn_added_roots(host, session_id);
+            crate::references::rebuild_ready_tree(host, session_id);
         }
         return;
     }
@@ -229,6 +232,7 @@ pub fn refresh_workspace_tree(host: &mut dyn FilesHost, session_id: &str, force:
         let roots = host.files().sessions.get(session_id).map(|ws| ws.roots.clone()).unwrap_or_default();
         invalidate_roots(&srv, &directory, &roots);
     }
+    crate::references::prefetch_references(host, &directory);
     let now = Instant::now();
     let event = if force { TreeRefreshEvent::Force(now) } else { TreeRefreshEvent::Request(now) };
     step_and_spawn_refresh(host, srv, session_id, directory, event);
