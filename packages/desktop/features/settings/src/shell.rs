@@ -296,7 +296,6 @@ fn content_region_inputs(s: &dyn SettingsHost, p: &Pal, page: &Page, frame: &Fra
             opencode_kit::model::project_sandboxes_version().hash(&mut h);
             match tab {
                 pages::project::Tab::General => rune::text::font_epoch().hash(&mut h),
-                pages::project::Tab::Roots => {}
                 pages::project::Tab::Worktrees => s.now_minute_ms().hash(&mut h),
                 pages::project::Tab::Extensions => {}
             }

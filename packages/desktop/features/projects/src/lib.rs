@@ -524,7 +524,7 @@ fn open_project_dialog_mode(host: &mut dyn ProjectsHost, stay_in_settings: bool,
         }
         open_project_dir(h, &dir, false, tx);
         if stay_in_settings {
-            h.open_settings_project_roots(&dir, tx);
+            h.open_settings_project(&dir, tx);
         } else {
             if h.settings_open() {
                 h.close_settings();

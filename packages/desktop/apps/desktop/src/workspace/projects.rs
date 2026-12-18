@@ -280,17 +280,6 @@ impl ProjectsHost for App {
         );
     }
 
-    fn open_settings_project_roots(&mut self, dir: &str, tx: &mut Tx) {
-        let dir = clean_dir(dir);
-        if dir.is_empty() {
-            return;
-        }
-        self.open_settings_page(
-            crate::settings::pages::Page::Project(dir, crate::settings::pages::project::Tab::Roots),
-            tx,
-        );
-    }
-
     fn open_draft_in(&mut self, server: &ServerKey, directory: &str, tx: &mut Tx) {
         let dir = clean_dir(directory);
         if let Route::Draft(id) = &*self.route
@@ -428,7 +417,7 @@ impl App {
         crate::servers::runtime::with_server(self, server, |s| s.hide_project(id, tx));
     }
 
-    /// Opens Settings directly to project `id`'s Roots tab on `server`.
+    /// Opens Settings directly to project `id` on `server` (`opencode#69108`).
     pub fn open_project_settings(&mut self, server: &ServerKey, id: &str, tx: &mut Tx) {
         let Some(dir) = crate::servers::runtime::with_server(self, server, |s| s.project(id).map(|p| p.directory.clone())).flatten() else {
             return;
@@ -440,7 +429,7 @@ impl App {
         crate::settings::open_settings_on_server(
             self,
             server.clone(),
-            crate::settings::pages::Page::Project(dir, crate::settings::pages::project::Tab::Roots),
+            crate::settings::pages::Page::Project(dir, crate::settings::pages::project::Tab::General),
             tx,
         );
     }
