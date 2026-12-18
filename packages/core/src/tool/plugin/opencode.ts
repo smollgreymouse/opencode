@@ -33,6 +33,9 @@ const MoveOutput = Schema.Struct({ sessionID: Session.ID, directory: AbsolutePat
 
 export const WorktreeCreateInput = Schema.Struct({
   name: Schema.Trim.check(Schema.isNonEmpty()).annotate({ description: "Worktree name." }),
+  root: Schema.optionalKey(Schema.String).annotate({
+    description: "Optional root selector (alias, rootKey, or directory) to create the worktree for; defaults to the main root.",
+  }),
 })
 
 export const WorktreeRemoveInput = Schema.Struct({
@@ -41,6 +44,18 @@ export const WorktreeRemoveInput = Schema.Struct({
   }),
   force: Schema.optionalKey(Schema.Boolean).annotate({
     description: "Discard modified and untracked files. Only set this when the user has confirmed forced removal.",
+  }),
+  root: Schema.optionalKey(Schema.String).annotate({
+    description: "Optional root selector owning the worktree; defaults to the main root.",
+  }),
+})
+
+export const RootSwitchInput = Schema.Struct({
+  root: Schema.String.check(Schema.isNonEmpty()).annotate({
+    description: "Extra root selector (alias, rootKey, or directory). Main root switches with opencode.session.move.",
+  }),
+  directory: AbsolutePath.check(Schema.isMinLength(1)).annotate({
+    description: "Worktree directory to select for the extra root.",
   }),
 })
 
@@ -100,6 +115,30 @@ export const Plugin = {
   id: "opencode.tools",
   effect: Effect.fn("OpenCodeTools.Plugin")(function* (ctx: Context) {
     const access = yield* FileAccess.Service
+    const fallbackRoot = () => ({
+      rootID: "main",
+      rootKey: "main",
+      kind: "main" as const,
+      aliases: [] as string[],
+      configuredDirectory: ctx.location.project.canonical,
+      baseDirectory: ctx.location.project.canonical,
+      directory: ctx.location.directory,
+      projectID: ctx.location.project.id,
+      display: "",
+      baseName: "",
+      worktreeName: undefined as string | undefined,
+      isGit: true,
+      history: [],
+    })
+    const requireRoot = (sessionID: Session.ID, selector: string | undefined) =>
+      Effect.gen(function* () {
+        if (selector === undefined || selector.trim() === "") return fallbackRoot()
+        const found = yield* ctx.roots.resolveRoot(sessionID, selector.trim()).pipe(
+          Effect.mapError((message) => new ToolFailure({ message })),
+        )
+        if (!found) return yield* new ToolFailure({ message: `Unknown root: ${selector}` })
+        return found
+      })
     const permission = yield* Permission.Service
     const environment = yield* Environment.Service
     const hook = (event: SessionHooks["context"]) =>
@@ -107,9 +146,9 @@ export const Plugin = {
         if (!environment.local) return
         const text =
           "execute" in event.tools
-            ? "When you create a worktree outside the current working directory and intend to use it as your primary working directory, consider using `execute` to call `tools.opencode.session.move` and make the worktree the session's working directory."
+            ? "When you create a worktree for the main root and intend to work in it, use `execute` to call `tools.opencode.session.move`. When you create a worktree for an extra root, call `tools.opencode.root_switch` for that root. The main root switches with session.move; extra roots switch only their own selected folder."
             : "opencode_session_move" in event.tools
-              ? "When you create a worktree outside the current working directory and intend to use it as your primary working directory, consider calling `opencode_session_move` to make the worktree the session's working directory."
+              ? "When you create a worktree for the main root and intend to work in it, call `opencode_session_move`. For an extra root, call `opencode_root_switch` with that root and the created directory."
               : undefined
         if (text) event.system.push(SystemPart.make(text))
       })
@@ -187,44 +226,65 @@ export const Plugin = {
           })
           draft.add({
             name: "worktree_create",
-            description: "Create a named worktree. Returns its directory.",
+            description:
+              "Create a named worktree for the current project or an extra root selector (defaults to the main root). Returns its directory.",
             input: WorktreeCreateInput,
             output: Worktree.Info,
             options: { namespace: "opencode", codemode: { pinned: true } },
-            execute: (input) =>
-              ctx.worktree.create({ projectID: ctx.location.project.id, name: input.name }).pipe(
-                Effect.map((output) => ({ output, content: `Created worktree in ${output.directory}.` })),
+            execute: (input, context) =>
+              Effect.gen(function* () {
+                const root = yield* requireRoot(context.sessionID, input.root)
+                if ((input.root !== undefined && input.root.trim() !== "") && !root.isGit)
+                  return yield* new ToolFailure({ message: `Root ${root.rootKey} is not a Git repository` })
+                const output = yield* ctx.worktree.create({
+                  projectID: root.projectID,
+                  from: root.directory,
+                  name: input.name,
+                })
+                return { output, content: `Created worktree in ${output.directory}.` }
+              }).pipe(
                 Effect.mapError(
-                  (error) => new ToolFailure({ message: `Unable to create worktree ${input.name}`, error }),
+                  (error) =>
+                    error instanceof ToolFailure ? error : new ToolFailure({ message: `Unable to create worktree ${input.name}`, error }),
                 ),
               ),
           })
           draft.add({
             name: "worktree_list",
-            description: "List a repository's worktrees.",
-            input: Schema.Struct({}),
+            description:
+              "List a repository's worktrees for the current project or an extra root selector (defaults to the main root). Refreshes discovery first.",
+            input: Schema.Struct({ root: Schema.optionalKey(Schema.String) }),
             output: Schema.Struct({ worktrees: Worktree.List }),
             options: { namespace: "opencode", codemode: { pinned: true, idempotent: true } },
-            execute: () => {
-              const projectID = ctx.location.project.id
-              return ctx.worktree.refresh({ projectID }).pipe(
-                Effect.flatMap(() => ctx.worktree.list({ projectID })),
-                Effect.map((worktrees) => ({ output: { worktrees } })),
-                Effect.mapError((error) => new ToolFailure({ message: "Unable to list worktrees", error })),
-              )
-            },
+            execute: (input, context) =>
+              Effect.gen(function* () {
+                const root = yield* requireRoot(context.sessionID, input.root)
+                yield* ctx.worktree.refresh({ projectID: root.projectID })
+                const worktrees = yield* ctx.worktree.list({ projectID: root.projectID })
+                return { output: { worktrees } }
+              }).pipe(
+                Effect.mapError(
+                  (error) =>
+                    error instanceof ToolFailure ? error : new ToolFailure({ message: "Unable to list worktrees", error }),
+                ),
+              ),
           })
           draft.add({
             name: "worktree_remove",
             description:
-              "Remove a worktree. The repository location selects configuration; directory identifies the worktree to remove.",
+              "Remove a worktree. The root selector selects configuration; directory identifies the worktree to remove.",
             input: WorktreeRemoveInput,
             output: WorktreeRemoveOutput,
             options: { namespace: "opencode", codemode: { pinned: true }, permission: "edit" },
             execute: (input, context) =>
               Effect.gen(function* () {
+                const root = yield* requireRoot(context.sessionID, input.root)
                 // Removing a worktree deletes files, so it requires the same approval as editing them.
                 const target = yield* access.resolve({ path: input.directory, kind: "directory" })
+                if (target.absolute === root.directory && target.absolute !== root.baseDirectory)
+                  return yield* new ToolFailure({
+                    message: `Cannot remove ${target.absolute}: it is selected by a root. Switch that root first.`,
+                  })
                 yield* permission.assert(
                   {
                     action: "edit",
@@ -236,16 +296,47 @@ export const Plugin = {
                 )
                 yield* ctx.worktree
                   .remove({
-                    projectID: ctx.location.project.id,
+                    projectID: root.projectID,
                     directory: target.absolute,
                     force: input.force ?? false,
                   })
-                  .pipe(Effect.mapError((error) => new ToolFailure({ message: removeFailure(target.absolute, error) })))
+                  .pipe(
+                    Effect.mapError((error) =>
+                      new ToolFailure({ message: removeFailure(target.absolute, error) }),
+                    ),
+                  )
                 return {
                   output: { directory: target.absolute, removed: true },
                   content: `Removed worktree ${target.absolute}.`,
                 }
               }).pipe(Effect.mapError(toolFailure(`Unable to remove worktree ${input.directory}`))),
+          })
+          draft.add({
+            name: "root_switch",
+            description:
+              "Select the worktree directory for an extra root. The main root switches with opencode.session.move instead.",
+            input: RootSwitchInput,
+            output: Schema.Struct({ rootID: Schema.String, directory: Schema.String }),
+            options: { namespace: "opencode", codemode: { pinned: true } },
+            execute: (input, context) =>
+              Effect.gen(function* () {
+                const root = yield* requireRoot(context.sessionID, input.root)
+                if (root.kind === "main")
+                  return yield* new ToolFailure({ message: "Use opencode.session.move to switch the main root." })
+                const list = yield* ctx.roots
+                  .select({ sessionID: context.sessionID, rootID: root.rootID, directory: input.directory })
+                  .pipe(Effect.mapError((message) => new ToolFailure({ message })))
+                const selected = list.roots.find((item: { rootID: string }) => item.rootID === root.rootID)
+                return {
+                  output: { rootID: root.rootID, directory: selected?.directory ?? input.directory },
+                  content: `Selected ${selected?.display ?? root.display} at ${selected?.directory ?? input.directory} from the next model context.`,
+                }
+              }).pipe(
+                Effect.mapError(
+                  (error) =>
+                    error instanceof ToolFailure ? error : new ToolFailure({ message: `Unable to switch root ${input.root}`, error }),
+                ),
+              ),
           })
         }
         draft.add({

@@ -241,6 +241,17 @@ const schema: Omit<DatabaseMigration.Imperative, "id"> = {
         );
       `)
       yield* tx.run(`
+        CREATE TABLE \`session_root_state\` (
+          \`session_id\` text NOT NULL,
+          \`root_id\` text NOT NULL,
+          \`directory\` text NOT NULL,
+          \`selected\` integer DEFAULT false NOT NULL,
+          \`last_seen\` integer NOT NULL,
+          CONSTRAINT \`session_root_state_pk\` PRIMARY KEY(\`session_id\`, \`root_id\`, \`directory\`),
+          CONSTRAINT \`fk_session_root_state_session_id_session_v2_id_fk\` FOREIGN KEY (\`session_id\`) REFERENCES \`session_v2\`(\`id\`) ON DELETE CASCADE
+        );
+      `)
+      yield* tx.run(`
         CREATE TABLE \`blob_ref_v2\` (
           \`session_id\` text NOT NULL,
           \`message_id\` text NOT NULL,
@@ -408,6 +419,7 @@ const schema: Omit<DatabaseMigration.Imperative, "id"> = {
           \`time_suspended\` integer,
           \`resume_attempts\` integer DEFAULT 0 NOT NULL,
           \`doorbell\` integer DEFAULT false NOT NULL,
+          \`root_revision\` integer DEFAULT 0 NOT NULL,
           CONSTRAINT \`fk_session_v2_project_id_project_id_fk\` FOREIGN KEY (\`project_id\`) REFERENCES \`project\`(\`id\`) ON DELETE CASCADE
         );
       `)

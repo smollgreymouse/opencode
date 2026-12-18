@@ -151,7 +151,10 @@ const layer = Layer.effect(
               const cancellations = (yield* SessionInbox.moveIDs(database.db, input.sessionID)).map(
                 (item) => [SessionEvent.InboxCancelled, { sessionID: input.sessionID, inboxID: item.id }] as const,
               )
-              const moved = [SessionEvent.Moved, { sessionID: input.sessionID, ...destination }] as const
+              const moved = [
+                SessionEvent.Moved,
+                { sessionID: input.sessionID, ...destination, rootRevision: (latest.rootRevision ?? 0) + 1 },
+              ] as const
               const first = cancellations[0]
               if (!first) yield* bus.publish(...moved).pipe(Effect.asVoid)
               else yield* bus.publishAll([first, ...cancellations.slice(1), moved])
