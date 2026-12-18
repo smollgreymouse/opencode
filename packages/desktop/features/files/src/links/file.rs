@@ -145,8 +145,13 @@ fn outside_symlink_target(host: &dyn FilesHost, sid: &str, path: &str) -> Option
     if data::is_outside(path) || pdf::is_pdf(path) || video::is_video(path) || !host.live_server()?.is_local() {
         return None;
     }
-    let (parent, name) = path.rsplit_once('/')?;
-    let root = host.session_physical_directory(sid)?;
+    let resolved = crate::references::resolve(host, sid, path)?;
+    let (parent, name) = resolved.path.rsplit_once('/')?;
+    let root = if resolved.alias.is_none() {
+        host.session_physical_directory(sid)?
+    } else {
+        resolved.directory
+    };
     let folder = browser_policy::resolve_local_root(&path::absolute(&root, parent)).ok()?;
     if path::contains(&root, &folder.path) {
         return None;
