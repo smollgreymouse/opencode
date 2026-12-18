@@ -529,21 +529,28 @@ pub fn changed(host: &mut dyn FilesHost, data: &serde_json::Value) {
         let Some(session_dir) = host.session_directory(sid) else {
             continue;
         };
-        let roots: Vec<(String, String)> = if ws.roots.is_empty() {
-            vec![(session_dir.to_owned(), String::new())]
+        let roots: Vec<(String, String, String)> = if ws.roots.is_empty() {
+            vec![(session_dir.to_owned(), String::new(), "main".to_owned())]
         } else {
             ws.roots
                 .iter()
-                .map(|root| (root.dir.clone(), format!("@{}/", root.display)))
+                .map(|root| (root.dir.clone(), format!("@{}/", root.display), root.root_id()))
                 .collect()
         };
         let mut structural_any = false;
-        for (base, prefix) in roots {
+        for (base, prefix, root_id) in roots {
             if base.is_empty() {
                 continue;
             }
             let Some(rel) = super::data::relative_path(file, &base) else { continue };
             if rel == ".git" || rel.starts_with(".git/") {
+                continue;
+            }
+            let hidden = host.root_hidden_dirs(sid, &root_id, session_dir);
+            if hidden.iter().any(|dir| {
+                let dir = dir.trim_matches('/');
+                rel == dir || rel.strip_prefix(dir).is_some_and(|rest| rest.starts_with('/'))
+            }) {
                 continue;
             }
             let path = format!("{prefix}{rel}");

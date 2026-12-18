@@ -6,6 +6,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::{Rc, Weak};
 
+use opencode_i18n::t;
 use opencode_ui::keymap::Bind;
 use opencode_ui::panel_chrome as chrome;
 use opencode_ui::popup::{Item, Menu};
@@ -271,6 +272,7 @@ fn render_tree_row(
     i: usize,
     raw: usize,
     attach_pick: &dyn Fn(El, Rc<str>, bool) -> El,
+    attach_root: &dyn Fn(El, &str) -> El,
     attach_ctx: fn(El, Rc<str>) -> El,
 ) -> El {
     let Some(w) = s.files().sessions.get(ctx.sid) else {
@@ -305,6 +307,7 @@ fn render_tree_row(
     .position_in_set(pos, size);
     let r = attach_pick(r, Rc::clone(&id), is_dir);
     let r = r.children(status.map(|st| chrome::change_letter(ctx.pal, st).ml(6.0)));
+    let r = if is_dir && tr.depth == 0 && id.starts_with('@') { attach_root(r, &id) } else { r };
     attach_ctx(r, id)
 }
 
@@ -357,6 +360,28 @@ pub fn workspace_tree_view_with_pick<H: FilesHost + 'static>(
                         r.on_double_press(move |s: &mut H, tx: &mut Tx| {
                             ops::open_workspace_file_or_page(s, &id_dbl, false, tx);
                         })
+                    },
+                    &|r, root_key| {
+                        let Some(view) = s.root_switch_view(&sid_rows, root_key) else { return r };
+                        let anchor = format!("files-root-switch-{}-{}", sid_rows, root_key.trim_start_matches('@'));
+                        let sid_menu = sid_rows.clone();
+                        let key_menu = root_key.to_owned();
+                        let switch = text(if view.can_switch { " ▾" } else { "" })
+                            .font(UI_SMALL)
+                            .color(if view.can_switch { pal.muted } else { pal.faint })
+                            .label(if view.can_switch { t!("rune.files.root.worktree") } else { "" })
+                            .on_press(move |s: &mut H, tx: &mut Tx| {
+                                tx.instant();
+                                s.open_root_switch_menu(&sid_menu, &key_menu, &anchor, tx);
+                            });
+                        r.children(Some(
+                            rune::row()
+                                .gap(4.0)
+                                .align(rune::Align::Center)
+                                .ml(6.0)
+                                .child(text(view.detail).font(UI_SMALL).color(pal.faint).truncate())
+                                .child(switch),
+                        ))
                     },
                     attach_open_in_context::<H>,
                 )
