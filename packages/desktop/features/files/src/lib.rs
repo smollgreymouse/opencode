@@ -622,6 +622,13 @@ impl FilesPane {
         self.sessions.get(sid).unwrap_or(&self.empty_session)
     }
 
+    /// Whether the loaded reference catalog belongs to `directory`.
+    pub fn refs_match_directory(&self, directory: &str) -> bool {
+        self.refs_key
+            .as_ref()
+            .is_some_and(|(_, dir)| opencode_kit::path::same(dir, directory))
+    }
+
     pub fn reply_version(&self, sid: &str) -> u64 {
         self.replies.version(sid)
     }
