@@ -432,7 +432,7 @@ impl App {
         split::close_project(self, server, id, tx);
     }
 
-    /// Opens Settings directly to project `id` on `server` (`opencode#69108`).
+    /// Opens Settings directly to project `id`'s Roots tab on `server`.
     pub fn open_project_settings(&mut self, server: &ServerKey, id: &str, tx: &mut Tx) {
         split::open_project_settings(self, server, id, tx);
     }
@@ -633,7 +633,7 @@ pub(crate) fn open_project_settings_impl(s: &mut App, server: &ServerKey, id: &s
     crate::settings::open_settings_on_server(
         s,
         server.clone(),
-        crate::settings::pages::Page::Project(dir, crate::settings::pages::project::Tab::General),
+        crate::settings::pages::Page::Project(dir, crate::settings::pages::project::Tab::Roots),
         tx,
     );
 }
