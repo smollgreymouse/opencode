@@ -3,7 +3,7 @@
 //! not edited here; panels merge them through `/api/reference`.
 
 use opencode_i18n::t;
-use opencode_kit::model::{ManagedReference, Project, project_meta};
+use opencode_kit::model::{ManagedReference, project_meta};
 use opencode_kit::references::ReferenceInfo;
 use opencode_kit::servers::ServerKey;
 use opencode_ui::palette::{Pal, kit};
@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 
 use crate::host::SettingsHost;
 use crate::jobs::{SettingsJob, SettingsRequest};
-use crate::pages::{Page, header_with, page, projects};
+use crate::pages::Page;
 
 use super::{Field, Tab};
 
@@ -216,14 +216,7 @@ fn save<H: SettingsHost + 'static>(s: &mut H, tx: &mut Tx) {
         return;
     }
     let (id, dir) = (st.project_id.clone(), st.dir.clone());
-    let page_roots = matches!(&s.settings_pages().page, Page::Project(page_dir, Tab::Roots) if page_dir == &dir);
-    let dialog_roots = s
-        .settings_pages()
-        .project
-        .edit_dialog
-        .as_ref()
-        .is_some_and(|d| d.dir == dir && d.tab == Tab::Roots);
-    if !page_roots && !dialog_roots {
+    if !matches!(&s.settings_pages().page, Page::Project(page_dir, Tab::General) if page_dir == &dir) {
         return;
     }
     let references: Vec<Value> = st
@@ -256,35 +249,24 @@ fn text_button<H: SettingsHost + 'static>(p: &Pal, key: String, label: String, r
         .key(key)
 }
 
-/// The Roots tab body: managed roots editor, add/save actions and any save error.
-pub(crate) fn view<H: SettingsHost + 'static>(s: &H, p: &Pal, x: &Project) -> El {
-    let title = t!("project.settings.roots.title");
-    let desc = t!("project.settings.roots.description");
-    page(p, "settings-project-roots-page", header_with(p, &title, &desc, None), body(s, p, x))
-}
-
-/// The Roots editor without the page header, shared by the tab and the Edit project modal.
-pub(crate) fn body<H: SettingsHost + 'static>(s: &H, p: &Pal, x: &Project) -> El {
+/// The project's roots section on the General settings page: managed roots editor,
+/// add/save actions, and the read-only roots supplied by other sources.
+pub(crate) fn section<H: SettingsHost + 'static>(s: &H, p: &Pal) -> El {
     let st = &s.settings_pages().project.roots;
-    let _ = x;
     let save_button = widgets::button(t!("project.settings.roots.save"), ButtonVariant::Neutral)
         .on_press(|s: &mut H, tx: &mut Tx| save(s, tx))
         .build(&kit(p));
-    let project_label = t!("project.settings.roots.project", name = projects::name(x));
-    let mut body = col().key("settings-project-roots-body").w_full().padding(16.0).gap(16.0)
+    let mut body = col().key("settings-project-roots").w_full().py(20.0).gap(12.0)
         .child(
-            row().key("settings-project-roots-project").w_full().gap(8.0).align(Align::Center)
-                .child(icon(&ic::FOLDER, 16.0).color(p.muted))
-                .child(text(project_label).font(LABEL).color(p.text))
-                .child(text(x.directory.clone()).font(COPY).color(p.muted).grow(1.0).shrink().min_w(0.0).truncate()),
-        )
-        .child(text(t!("project.settings.roots.managed")).font(LABEL).color(p.text))
-        .child(text(t!("project.settings.roots.description")).font(COPY).color(p.muted).wrap());
+            col().w_full().gap(4.0)
+                .child(text(t!("project.settings.roots.title")).font(LABEL).color(p.text).wrap())
+                .child(text(t!("project.settings.roots.description")).font(COPY).color(p.muted).wrap()),
+        );
     let mut card = col()
         .key("settings-project-roots-list")
         .w_full()
         .radius(8.0)
-        .fill(p.layer1)
+        .fill(p.bg_base)
         .box_shadow(Pal::ring_in(p.border_muted))
         .clip_rounded(8.0);
     if st.rows.is_empty() {
@@ -399,7 +381,7 @@ pub(crate) fn body<H: SettingsHost + 'static>(s: &H, p: &Pal, x: &Project) -> El
             .key("settings-project-roots-existing-list")
             .w_full()
             .radius(8.0)
-            .fill(p.layer1)
+            .fill(p.bg_base)
             .box_shadow(Pal::ring_in(p.border_muted))
             .clip_rounded(8.0);
         for (i, root) in existing.iter().enumerate() {
