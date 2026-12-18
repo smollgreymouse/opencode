@@ -47,6 +47,7 @@ import { Rpc } from "./rpc.js"
 import { WebSearch } from "./websearch.js"
 import { ReferenceInstructions } from "./reference/instructions.js"
 import { ServerHandoff } from "./codemode/handoff-signal.js"
+import { SessionRoots } from "./session/root.js"
 import { SessionRunnerLLM } from "./session/runner/llm.js"
 import { SessionRunnerModel } from "./session/runner/model.js"
 import { SessionCompaction } from "./session/compaction.js"
@@ -78,6 +79,7 @@ const nodes = [
   Artifact.node,
   Command.node,
   Reference.node,
+  SessionRoots.node,
   Rpc.node,
   WebSearch.node,
   Integration.node,
