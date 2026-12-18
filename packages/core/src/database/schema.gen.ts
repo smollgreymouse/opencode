@@ -236,7 +236,8 @@ const schema: Omit<DatabaseMigration.Imperative, "id"> = {
           \`time_active\` integer DEFAULT 0 NOT NULL,
           \`time_archived\` integer,
           \`sandboxes\` text NOT NULL,
-          \`commands\` text
+          \`commands\` text,
+          \`references\` text
         );
       `)
       yield* tx.run(`
