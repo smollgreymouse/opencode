@@ -43,6 +43,7 @@ pub(crate) enum SettingsOverlay {
     GoUsage,
     ThemePicker,
     ProviderRemoval,
+    ProjectEdit,
 }
 
 /// Server/SSE invalidations forwarded to Settings pages once the chunk has loaded.
@@ -181,6 +182,7 @@ fn render_overlay_impl(s: &App, p: &Pal, cx: &mut Cx<App>, which: SettingsOverla
     match which {
         SettingsOverlay::AboutNotices => pages::about::notices_dialog(s, p, cx),
         SettingsOverlay::WorktreeDelete => pages::worktrees::dialog(s, p, cx),
+        SettingsOverlay::ProjectEdit => pages::project::dialog_view(s, p, cx),
         SettingsOverlay::ProviderRemoval if s.settings_open() => pages::providers::confirmation(s, p, cx),
         SettingsOverlay::ProviderRemoval | SettingsOverlay::GoUsage | SettingsOverlay::ThemePicker => Vec::new(),
     }
@@ -212,6 +214,7 @@ fn dismiss_overlay_impl(s: &mut App, tx: &mut Tx, which: SettingsOverlay) {
             pages::theme_picker::dispatch(s, pages::theme_picker::Event::Closed { restore_focus: true }, tx);
         }
         SettingsOverlay::ProviderRemoval => pages::providers::step_accounts(s, pages::providers::Event::Cancel, tx),
+        SettingsOverlay::ProjectEdit => pages::project::close_edit_dialog(s, tx),
     }
 }
 
@@ -219,7 +222,7 @@ fn key_overlay_impl(s: &mut App, ev: &KeyEvent, tx: &mut Tx, which: SettingsOver
     match which {
         SettingsOverlay::GoUsage => pages::go_usage::key(s, ev, tx),
         SettingsOverlay::ThemePicker => pages::theme_picker::key(s, ev, tx),
-        SettingsOverlay::AboutNotices | SettingsOverlay::WorktreeDelete | SettingsOverlay::ProviderRemoval => false,
+        SettingsOverlay::AboutNotices | SettingsOverlay::WorktreeDelete | SettingsOverlay::ProviderRemoval | SettingsOverlay::ProjectEdit => false,
     }
 }
 
@@ -497,9 +500,17 @@ pub(crate) fn open_settings_on_server(s: &mut App, server: ServerKey, pg: pages:
 
 pub(crate) fn edit_project_app(s: &mut App, dir: &str, tx: &mut Tx) {
     if let Some(m) = ready_module(s) { (m.edit_project)(s, dir, tx); return; }
-    let pg = pages::Page::Project(dir.to_owned(), pages::project::Tab::General);
-    begin_open_deferred(s, pg, None, tx.focused().map(str::to_owned));
-    enqueue_and_start(s, PendingSettingsAction::EditProject(dir.to_owned()), Some(tx));
+    let changed = {
+        let st = s.kernel.slots.get_or_default_mut_untracked(&SETTINGS_SPLIT);
+        st.pending.push_back(PendingSettingsAction::EditProject(dir.to_owned()));
+        if st.phase == LoadPhase::Idle { st.phase = LoadPhase::Requested; }
+        if st.slot.is_idle() { st.slot.load(tx) } else { false }
+    };
+    if changed { s.kernel.slots.touch(&SETTINGS_SPLIT); }
+    #[cfg(not(all(target_arch = "wasm32", rune_wasm_split)))]
+    drain_with_opt_tx(s, Some(tx));
+    #[cfg(all(target_arch = "wasm32", rune_wasm_split))]
+    if ready_module(s).is_some() { drain_with_opt_tx(s, Some(tx)); } else { wake_app(s); }
 }
 
 pub(crate) fn reveal_setting(s: &mut App, entry: search::Entry, tx: &mut Tx) {
