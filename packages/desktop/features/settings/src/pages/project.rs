@@ -2,8 +2,8 @@
 //! the rail's Back to projects over General, Worktrees and Extensions. General reads the
 //! project's avatar and name over its menu, then Project name (saved when the field loses
 //! focus), Icon (an image chosen or dropped, or the custom one taken off), Color (while no image
-//! is set), Auto-accept permissions (the default, On or Off for this project) and the Worktree
-//! startup script; a save that fails says so under its field with Retry.
+//! is set), Auto-accept permissions (the default, On or Off for this project), Roots and the
+//! Worktree startup script; a save that fails says so under its field with Retry.
 
 mod avatar;
 mod menu;
@@ -19,9 +19,7 @@ use opencode_kit::model::{Project, project_meta};
 use opencode_kit::servers::ServerKey;
 use opencode_ui::focus::FocusExt;
 use opencode_ui::popup::PopupHost;
-use opencode_ui::widgets::{DialogKind, DialogSize, Fit, button, dialog_card, dialog_window, sized_modal};
-use rune::{Color, Cursor, Drag, El, Icon, Phase, Shadow, Span, TextEdit, TextStyle, Tx, col, el, icon, rich, row, spacer, text};
-use rune_kit::ButtonVariant;
+use rune::{Color, Cursor, Drag, El, Icon, Phase, Shadow, Span, TextEdit, TextStyle, Tx, col, el, icon, rich, row, text};
 use rune_theme_opencode::icons as ic;
 use serde_json::{Value, json};
 use opencode_ui::palette::{Elevate as _, Pal, kit};
@@ -82,18 +80,16 @@ pub(super) fn options_with_any(host: &dyn Any, p: &Pal, x: &Project, key: &str, 
 pub enum Tab {
     #[default]
     General,
-    Roots,
     Worktrees,
     Extensions,
 }
 
 impl Tab {
-    pub const ALL: [Tab; 4] = [Tab::General, Tab::Roots, Tab::Worktrees, Tab::Extensions];
+    pub const ALL: [Tab; 3] = [Tab::General, Tab::Worktrees, Tab::Extensions];
 
     pub fn id(self) -> &'static str {
         match self {
             Tab::General => "project-general",
-            Tab::Roots => "project-roots",
             Tab::Worktrees => "project-workspaces",
             Tab::Extensions => "project-extensions",
         }
@@ -101,7 +97,6 @@ impl Tab {
     pub fn label(self) -> &'static str {
         match self {
             Tab::General => t!("settings.general.section.general"),
-            Tab::Roots => t!("settings.tab.roots"),
             Tab::Worktrees => t!("settings.tab.workspaces"),
             Tab::Extensions => t!("settings.tab.extensions"),
         }
@@ -109,7 +104,6 @@ impl Tab {
     pub fn icon(self) -> &'static Icon {
         match self {
             Tab::General => &ic::FOLDER,
-            Tab::Roots => &ic::FOLDER_ADD_LEFT,
             Tab::Worktrees => &ic::OUTLINE_WORKTREE,
             Tab::Extensions => &ic::EXTENSIONS,
         }
@@ -125,18 +119,9 @@ pub enum Field {
     Roots,
 }
 
-/// The project edit modal opened over the app (Edit project).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct EditDialog {
-    pub dir: String,
-    pub tab: Tab,
-}
-
 /// What the page holds for the project it shows.
 #[derive(Default)]
 pub struct State {
-    /// The open Edit project modal, if any.
-    pub edit_dialog: Option<EditDialog>,
     /// The server whose project `dir` the fields were filled for.
     pub server: Option<ServerKey>,
     /// The project the fields were filled for.
@@ -209,14 +194,13 @@ pub fn load(s: &mut dyn SettingsHost, dir: &str, tab: Tab) {
         });
     }
     match tab {
-        Tab::Roots => roots::load(s, dir),
+        Tab::General => roots::load(s, dir),
         Tab::Worktrees => {
             if let Some(id) = project(s, dir).map(|p| p.id.clone()) {
                 s.list_worktrees(&id);
             }
         }
         Tab::Extensions => super::project_extensions::load(s, dir),
-        Tab::General => {}
     }
 }
 
@@ -232,7 +216,6 @@ pub fn view<H: SettingsHost + PopupHost + 'static>(s: &H, p: &Pal, dir: &str, ta
             #[cfg(not(target_arch = "wasm32"))]
             { general(s, p, &x) }
         }
-        Tab::Roots => roots::view(s, p, &x),
         Tab::Worktrees => super::worktrees::view_for(s, p, Some(&x.id)),
         Tab::Extensions => super::project_extensions::view(s, p, &x),
     }
@@ -295,6 +278,7 @@ struct ProjectPageSlots {
     icon_btn: El,
     color_picker: Option<El>,
     auto_accept: El,
+    roots: El,
     startup: El,
 }
 
@@ -314,6 +298,7 @@ fn build_project_page(s: &dyn SettingsHost, p: &Pal, x: &Project, slots: Project
         rows.push(("settings-project-color", setting_op(p, "settings-project-color", t!("dialog.project.edit.color"), t!("project.settings.color.description"), colors)));
     }
     rows.push(("settings-project-auto-accept-permissions", setting_op(p, "settings-project-auto-accept-permissions", t!("command.permissions.autoaccept.enable"), t!("project.settings.autoAccept.description"), slots.auto_accept)));
+    rows.push(("settings-project-roots", slots.roots));
     rows.push(("settings-project-startup", slots.startup));
     let card = list_op(p, "settings-project-list", rows_op(s, p, 20.0, rows));
     let body = col().w_full().gap(16.0).children(s.settings_pages().project.missing.then(|| folder_missing_op(p, &x.directory))).child(card);
@@ -328,6 +313,7 @@ trait ProjectHost: 'static + Sized {
     fn name_edit(host: &mut Self) -> Option<&mut TextEdit>;
     fn startup_edit(host: &mut Self) -> Option<&mut TextEdit>;
     fn options_btn(host: &Self, p: &Pal, x: &Project, key: &str, size: f32) -> El;
+    fn roots_opt(host: &Self, p: &Pal) -> El;
     fn select_opt(host: &Self, p: &Pal, key: &str, label: &str, options: Vec<(String, String)>, current: &str, pick: fn(&mut dyn SettingsHost, &str, &mut Tx)) -> El;
 }
 
@@ -338,6 +324,7 @@ impl<H: SettingsHost + PopupHost + 'static> ProjectHost for H {
     fn name_edit(host: &mut Self) -> Option<&mut TextEdit> { Some(&mut host.settings_pages_mut().project.name) }
     fn startup_edit(host: &mut Self) -> Option<&mut TextEdit> { Some(&mut host.settings_pages_mut().project.startup) }
     fn options_btn(host: &Self, p: &Pal, x: &Project, key: &str, size: f32) -> El { options(host, p, x, key, size) }
+    fn roots_opt(host: &Self, p: &Pal) -> El { roots::section(host, p) }
     fn select_opt(host: &Self, p: &Pal, key: &str, label: &str, options: Vec<(String, String)>, current: &str, pick: fn(&mut dyn SettingsHost, &str, &mut Tx)) -> El {
         select(host, p, key, label, options, current, pick)
     }
@@ -350,6 +337,7 @@ impl<H: 'static> ProjectHost for H {
     fn name_edit(host: &mut Self) -> Option<&mut TextEdit> { split_bridge::project_name_field_mut(host) }
     fn startup_edit(host: &mut Self) -> Option<&mut TextEdit> { split_bridge::project_startup_field_mut(host) }
     fn options_btn(host: &Self, p: &Pal, x: &Project, key: &str, size: f32) -> El { menu::options_with_any(host, p, x, key, size, false) }
+    fn roots_opt(_host: &Self, _p: &Pal) -> El { el() }
     fn select_opt(host: &Self, p: &Pal, key: &str, label: &str, options: Vec<(String, String)>, current: &str, pick: fn(&mut dyn SettingsHost, &str, &mut Tx)) -> El {
         split_bridge::select(host, p, key, label, options, current, pick)
     }
@@ -405,6 +393,7 @@ fn general<H: ProjectHost>(s: &H, p: &Pal, x: &Project) -> El {
             icon_btn: avatar::icon_button::<H>(host, p, x),
             color_picker: x.icon.override_url.is_empty().then(|| avatar::colors::<H>(p, x)),
             auto_accept: auto_accept(s, host, p, x),
+            roots: <H as ProjectHost>::roots_opt(s, p),
             startup: startup::<H>(host, p),
         },
     )
@@ -637,8 +626,7 @@ fn poll_impl(s: &mut dyn SettingsHost, _tx: &mut Tx) -> bool {
         if st.server.is_none() || (st.project_id.is_empty() && st.dir.is_empty()) {
             return false;
         }
-        let dialog_general = st.edit_dialog.as_ref().is_some_and(|d| d.tab == Tab::General && d.dir == st.dir);
-        let force = !(open && matches!(pages.page, Page::Project(_, Tab::General))) && !dialog_general;
+        let force = !(open && matches!(pages.page, Page::Project(_, Tab::General)));
         if !st.project_id.is_empty() && !has_dirty_fields(st, force) {
             return false;
         }
@@ -687,103 +675,10 @@ pub(super) fn patch(s: &mut dyn SettingsHost, server: ServerKey, id: &str, field
     patch_request(s, server, id, field, request);
 }
 
-/// Opens the Edit project modal on project `dir`.
+/// Opens Settings on project `dir`'s own General page (Edit project).
 pub fn edit_project(s: &mut dyn SettingsHost, dir: &str, tx: &mut Tx) {
-    open_edit_dialog(s, dir, tx);
-}
-
-/// Opens the Edit project modal on project `dir`.
-pub fn open_edit_dialog(s: &mut dyn SettingsHost, dir: &str, tx: &mut Tx) {
-    s.settings_pages_mut().project.edit_dialog = Some(EditDialog { dir: dir.to_owned(), tab: Tab::General });
-    load(s, dir, Tab::General);
     tx.instant();
-}
-
-/// Switches the Edit project modal to `tab` for `dir`.
-fn open_edit_dialog_tab(s: &mut dyn SettingsHost, dir: &str, tab: Tab, tx: &mut Tx) {
-    let prev = {
-        let Some(dialog) = s.settings_pages_mut().project.edit_dialog.as_mut() else { return };
-        if dialog.dir != dir {
-            return;
-        }
-        let prev = dialog.tab;
-        dialog.tab = tab;
-        prev
-    };
-    if prev == Tab::General && tab != Tab::General {
-        flush_dirty(s, true);
-    }
-    load(s, dir, tab);
-    tx.instant();
-}
-
-/// Closes the Edit project modal, flushing General's pending edits.
-pub fn close_edit_dialog(s: &mut dyn SettingsHost, tx: &mut Tx) {
-    if s.settings_pages_mut().project.edit_dialog.take().is_none() {
-        return;
-    }
-    flush_dirty(s, true);
-    tx.instant();
-}
-
-/// The Edit project modal: General and Roots over the app.
-pub fn dialog_view<H: SettingsHost + PopupHost + 'static>(s: &H, p: &Pal, cx: &rune::Cx<H>) -> Vec<El> {
-    let Some(dialog) = s.settings_pages().project.edit_dialog.clone() else {
-        return Vec::new();
-    };
-    let Some(x) = project(s, &dialog.dir).cloned() else {
-        return Vec::new();
-    };
-    let title = t!("dialog.project.edit.title");
-    let tabs = row().key("project-edit-tabs").w_full().gap(4.0).px(16.0).py(8.0);
-    let tabs = [Tab::General, Tab::Roots].into_iter().fold(tabs, |row_el, tab| {
-        let dir = dialog.dir.clone();
-        let label = tab.label();
-        let variant = if tab == dialog.tab { ButtonVariant::Neutral } else { ButtonVariant::Ghost };
-        row_el.child(
-            button(label, variant)
-                .on_press(move |s: &mut H, tx: &mut Tx| open_edit_dialog_tab(s, &dir, tab, tx))
-                .build(&kit(p))
-                .key(format!("project-edit-tab-{}", tab.id())),
-        )
-    });
-    let body = match dialog.tab {
-        Tab::Roots => roots::body(s, p, &x),
-        _ => general(s, p, &x),
-    };
-    let viewport = col().w_full().shrink().min_h(0.0).scroll_fade(rune::ScrollFade::strength(16.0));
-    let scroll = opencode_ui::scroller::scroller("project-edit-scroll").build::<H>(p, viewport, body);
-    let close = crate::dialog_close_button::<H>(p, "project-edit-close", move |s: &mut H, tx: &mut Tx| close_edit_dialog(s, tx));
-    let footer = row().key("project-edit-footer").w_full().padding(16.0).gap(8.0)
-        .child(spacer())
-        .child(
-            button(t!("common.close"), ButtonVariant::Neutral)
-                .on_press(|s: &mut H, tx: &mut Tx| close_edit_dialog(s, tx))
-                .build(&kit(p))
-                .key("project-edit-done"),
-        );
-    let card = dialog_card(p, DialogKind::Form)
-        .key("project-edit-card")
-        .role("dialog")
-        .label(title)
-        .clip_soft(0.0)
-        .modal_tx(true, |s: &mut H, tx: &mut Tx| close_edit_dialog(s, tx))
-        .child(
-            row().key("project-edit-header").w_full().padding(16.0).gap(8.0).center_y()
-                .child(
-                    col().grow(1.0).shrink().min_w(0.0).gap(2.0)
-                        .child(text(title).font(opencode_ui::dialog::TITLE).color(p.text))
-                        .child(text(super::projects::name(&x)).font(COPY).color(p.muted).truncate()),
-                )
-                .child(close),
-        )
-        .child(rune::hairline(p.border).w_full())
-        .child(tabs)
-        .child(rune::hairline(p.border).w_full())
-        .child(scroll)
-        .child(rune::hairline(p.border).w_full())
-        .child(footer);
-    sized_modal("project-edit-dialog", p, DialogSize::Large, Fit::Content, dialog_window(cx, s.zoom()), card)
+    crate::open_settings_tx(s, Page::Project(dir.to_owned(), Tab::General), tx);
 }
 
 /// Renames project `dir` as a Projects row's field has it (`createInlineRename`).
