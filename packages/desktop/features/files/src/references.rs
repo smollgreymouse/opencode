@@ -228,6 +228,7 @@ pub(crate) fn apply_fetched_refs(host: &mut dyn FilesHost, answer: FilesRefsAnsw
                     .unwrap_or_default();
                 if sync_roots(host, &sid) {
                     spawn_added_roots(host, &sid);
+                    rebuild_ready_tree(host, &sid);
                     // A restored tab under a root that arrived with this catalog was waiting as a
                     // loading placeholder; its path resolves now, so read it.
                     let added: Vec<String> = host
@@ -286,6 +287,20 @@ pub(crate) fn spawn_added_roots(host: &mut dyn FilesHost, sid: &str) {
         return;
     }
     crate::ops::spawn_dir_batch(host, srv, sid.to_owned(), directory, dirs, false, 0);
+}
+
+/// Rebuilds `sid`'s tree at once when it is already ready, after its roots or root expansion
+/// changed without a listing batch to follow.
+pub(crate) fn rebuild_ready_tree(host: &mut dyn FilesHost, sid: &str) {
+    let ready = host
+        .files()
+        .sessions
+        .get(sid)
+        .is_some_and(|ws| ws.tree_load.is_ready());
+    if ready && let Some(ws) = host.files_mut().sessions.get_mut(sid) {
+        ws.rebuild_tree();
+        host.touch_files();
+    }
 }
 
 /// `reference.updated` arrived: the Files catalog invalidates and re-asks on the next shown
