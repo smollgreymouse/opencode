@@ -250,6 +250,11 @@ pub enum CatalogState {
 }
 
 impl ReferenceCatalog {
+    /// Retained for callers that read the base reference list.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
     /// The catalog is empty and nothing is in flight: the holder should fetch when shown.
     pub fn is_idle(&self) -> bool {
         self.state == CatalogState::Idle
@@ -325,4 +330,87 @@ impl ReferenceCatalog {
 struct Envelope {
     #[serde(default)]
     data: Option<Vec<ReferenceInfo>>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionRootHistory {
+    pub directory: String,
+    #[serde(default)]
+    pub selected: bool,
+    #[serde(default)]
+    pub last_seen: i64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionRoot {
+    pub root_id: String,
+    pub root_key: String,
+    pub kind: String,
+    #[serde(default)]
+    pub aliases: Vec<String>,
+    pub configured_directory: String,
+    pub base_directory: String,
+    pub directory: String,
+    pub project_id: String,
+    pub display: String,
+    #[serde(default)]
+    pub base_name: String,
+    #[serde(default)]
+    pub worktree_name: Option<String>,
+    #[serde(default)]
+    pub is_git: bool,
+    #[serde(default)]
+    pub history: Vec<SessionRootHistory>,
+}
+
+impl SessionRoot {
+    pub fn is_main(&self) -> bool {
+        self.kind == "main"
+    }
+
+    pub fn row_label(&self) -> String {
+        match self.worktree_name.as_deref().filter(|value| !value.is_empty()) {
+            Some(worktree) => format!("{} · {}", self.base_name, worktree),
+            None => self.display.clone(),
+        }
+    }
+
+    pub fn matches_selector(&self, selector: &str) -> bool {
+        let selector = selector.strip_prefix('@').unwrap_or(selector);
+        self.root_id == selector
+            || self.root_key == selector
+            || self.display == selector
+            || self.aliases.iter().any(|alias| alias == selector)
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+pub struct SessionRootList {
+    #[serde(default)]
+    pub revision: u64,
+    #[serde(default)]
+    pub roots: Vec<SessionRoot>,
+}
+
+pub fn parse_session_roots_value(value: &serde_json::Value) -> Result<SessionRootList, String> {
+    let data = value.get("data").unwrap_or(value);
+    serde_json::from_value(data.clone()).map_err(|error| error.to_string())
+}
+
+pub fn parse_session_roots_bytes(bytes: &[u8]) -> Result<SessionRootList, String> {
+    let value: serde_json::Value = json::from_slice(bytes).map_err(|error| error.to_string())?;
+    parse_session_roots_value(&value)
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RootSwitchView {
+    pub root_id: String,
+    pub root_key: String,
+    pub label: String,
+    pub detail: String,
+    pub selected_directory: String,
+    pub is_main: bool,
+    pub can_switch: bool,
 }

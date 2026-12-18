@@ -42,6 +42,7 @@ mod preview;
 #[cfg(not(target_arch = "wasm32"))]
 pub use preview::{PreviewAbort, PreviewHttpHead};
 pub mod rewrite;
+mod session_roots;
 mod sse;
 #[cfg(not(target_arch = "wasm32"))]
 mod sse_reactor;
@@ -731,9 +732,10 @@ impl Server {
 
     /// All worktree directories and OpenCode-managed worktree directories for `project`,
     /// excluding `root`, decoded in one zero-DOM pass from `GET /api/worktree?projectID=…`.
-    pub(crate) async fn worktrees(&self, project: &str, root: &str) -> Result<(Vec<String>, Vec<String>), WireError> {
+    pub async fn worktrees(&self, project: &str, root: &str) -> Result<(Vec<String>, Vec<String>), WireError> {
         let path = format!("/api/worktree?projectID={}", encode_component(project));
-        self.get_json_with(&path, |bytes| crate::project::parse_worktrees_pair_bytes(bytes, root)).await
+        self.get_json_with(&path, |bytes| crate::project::parse_worktrees_pair_bytes(bytes, root))
+            .await
     }
 
     /// Every direct subagent session of `session`, newest first, in pages of 200 (Desktop's
