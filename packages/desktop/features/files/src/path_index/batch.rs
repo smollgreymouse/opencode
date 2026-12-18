@@ -142,7 +142,11 @@ pub(crate) fn prepare_root_load(
 /// Applies a completed [`DirBatch`] onto its session and mirrors the single shared catalog and
 /// [`super::PathIndex`] across every other open tab bound to the same `(server, directory)`.
 pub(crate) fn apply_dir_batch(host: &mut dyn FilesHost, batch: DirBatch, tx: &mut Tx) -> bool {
-    let has_root = batch.results.iter().any(|(rel, _)| rel.is_empty());
+    let main_root = batch.main_root.clone();
+    let legacy = main_root.is_empty();
+    let is_main = |rel: &str| rel == main_root || (legacy && rel.is_empty());
+    let is_root = |rel: &str| if legacy { rel.is_empty() } else { rel.starts_with('@') && !rel[1..].contains('/') };
+    let has_root = batch.results.iter().any(|(rel, _)| is_root(rel));
     // Reject obsolete replies if the session switched servers or workspace directory in flight,
     // releasing any matching in-flight load/refresh slot so the tree can never stick on Loading.
     if let Some(ref batch_key) = batch.dir_key {
@@ -178,7 +182,7 @@ pub(crate) fn apply_dir_batch(host: &mut dyn FilesHost, batch: DirBatch, tx: &mu
     let has_failed_root = batch
         .results
         .iter()
-        .any(|(rel, entries)| rel.is_empty() && entries.is_none());
+        .any(|(rel, entries)| is_main(rel) && entries.is_none());
     let tree_shown = host.files_tree_shown_session().as_deref() == Some(batch.session_id.as_str());
     let tree_visible = has_failed_root && tree_shown;
     let pane = host.files_mut();
@@ -201,12 +205,12 @@ pub(crate) fn apply_dir_batch(host: &mut dyn FilesHost, batch: DirBatch, tx: &mu
     for (rel_dir, maybe_entries) in batch.results {
         match maybe_entries {
             None => {
-                if rel_dir.is_empty() {
+                if is_main(&rel_dir) {
                     root_failed = true;
                 }
             }
             Some(entries) => {
-                if rel_dir.is_empty() {
+                if is_main(&rel_dir) {
                     root_succeeded = true;
                 }
                 succeeded_dirs.push(rel_dir.clone());
@@ -230,7 +234,7 @@ pub(crate) fn apply_dir_batch(host: &mut dyn FilesHost, batch: DirBatch, tx: &mu
         let (siblings, (d_chg, f_chg, removed)) = mutate_shared_sets(pane, &rc, |d| {
             let out = merge_ok_batches(&mut d.known_files, &mut d.known_dirs, &mut d.listed_dirs, ok_batches, true);
             if batch.is_refresh && root_succeeded {
-                d.listed_dirs.retain(|dir| dir.is_empty() || union_expanded.contains(dir));
+                d.listed_dirs.retain(|dir| is_root(dir) || union_expanded.contains(dir));
             }
             if out.1 {
                 d.reindex(waker.as_ref());
@@ -306,7 +310,7 @@ pub(crate) fn apply_dir_batch(host: &mut dyn FilesHost, batch: DirBatch, tx: &mu
             any_became_failed |= !was_failed && ws.tree_load.is_failed();
         }
         if batch.is_refresh && root_succeeded {
-            ws.listed_dirs.retain(|d| d.is_empty() || ws.expanded_dirs.contains(d));
+            ws.listed_dirs.retain(|d| is_root(d) || ws.expanded_dirs.contains(d));
         }
         if !is_origin
             && origin_clean_refresh

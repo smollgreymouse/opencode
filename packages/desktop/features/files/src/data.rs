@@ -75,23 +75,38 @@ async fn run_live_find(
     srv: Server,
     directory: String,
     session_id: String,
+    roots: Vec<(String, String)>,
     seq: u64,
     query: String,
     active: std::sync::Arc<std::sync::atomic::AtomicBool>,
 ) -> crate::FindBatch {
     let dir_key = crate::path_index::DirKey::live(&srv.base, &directory);
-    let found = if active.load(std::sync::atomic::Ordering::Acquire) {
-        let mut fut = std::pin::pin!(fetch_live_find(&srv, &directory, &query, 100));
-        std::future::poll_fn(|cx| {
+    let targets: Vec<(String, String)> = if roots.is_empty() {
+        vec![(directory, String::new())]
+    } else {
+        roots
+    };
+    let mut found = Vec::new();
+    for (base, prefix) in targets {
+        if !active.load(std::sync::atomic::Ordering::Acquire) {
+            found.clear();
+            break;
+        }
+        let mut fut = std::pin::pin!(fetch_live_find(&srv, &base, &query, 100));
+        let hits = std::future::poll_fn(|cx| {
             match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| std::future::Future::poll(fut.as_mut(), cx))) {
                 Ok(poll) => poll,
                 Err(_) => std::task::Poll::Ready(Vec::new()),
             }
         })
-        .await
-    } else {
-        Vec::new()
-    };
+        .await;
+        for hit in hits {
+            let path = if prefix.is_empty() { hit } else { format!("{prefix}{hit}") };
+            if !found.contains(&path) {
+                found.push(path);
+            }
+        }
+    }
     crate::FindBatch { dir_key, session_id, seq, query, found }
 }
 
@@ -149,22 +164,29 @@ pub(crate) fn request_file_search(host: &mut dyn crate::FilesHost, session_id: &
     if route_driven { pane.deferred_search = None; } else { pane.clear_deferred_search(session_id); }
     if promote_explicit && let Some(e) = pane.find_fetches.get_mut(session_id) { e.route_driven = false; }
     let (sid, q) = (session_id.to_owned(), q.to_owned());
-    let seq = {
+    let (seq, roots) = {
         let ws = pane.sessions.entry(sid.clone()).or_default();
         if !ws.ask_search(&q) { return; }
         pane.find_seq = pane.find_seq.wrapping_add(1).max(1);
         ws.search_seq = pane.find_seq;
-        pane.find_seq
+        let roots: Vec<(String, String)> = ws
+            .roots
+            .iter()
+            .map(|root| (root.dir.clone(), format!("@{}/", root.display)))
+            .collect();
+        (pane.find_seq, roots)
     };
-    submit_file_search(pane, sid, server_base, (srv, directory), seq, q, route_driven);
+    submit_file_search(pane, sid, server_base, (srv, directory), roots, seq, q, route_driven);
 }
 
 /// Submits (or supersedes) `sid`'s per-session [`rune::Latest`] file search with a 100 ms debounce.
-fn submit_file_search(
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn submit_file_search(
     pane: &mut crate::FilesPane,
     sid: String,
     server_base: String,
     (srv, directory): (Server, String),
+    roots: Vec<(String, String)>,
     seq: u64,
     query: String,
     route_driven: bool,
@@ -187,8 +209,8 @@ fn submit_file_search(
             route_driven,
         }),
     };
-    entry.fetch.request((srv, directory, sid, seq, query, active), |(srv, dir, sid, seq, q, active)| {
-        run_live_find(srv, dir, sid, seq, q, active)
+    entry.fetch.request((srv, directory, sid, roots, seq, query, active), |(srv, dir, sid, roots, seq, q, active)| {
+        run_live_find(srv, dir, sid, roots, seq, q, active)
     });
 }
 
@@ -481,11 +503,13 @@ pub fn is_outside(path: &str) -> bool {
 /// file carries its own parent folder (`""` suffices while `sid`'s folder is still empty), whereas
 /// workspace-relative and virtual skill reads require `sid`'s non-empty session folder.
 pub fn read_directory(host: &dyn crate::FilesHost, sid: &str, path: &str) -> Option<String> {
-    let dir = host.session_directory(sid)?;
-    if !dir.is_empty() {
-        return Some(dir.to_owned());
-    }
-    (!is_virtual(path) && opencode_kit::path::is_absolute(path)).then(String::new)
+    read_target(host, sid, path).map(|resolved| resolved.directory)
+}
+
+/// Resolves `path` for `sid` to the server folder and relative path it names (`@<display>/…`
+/// through the session roots; bare and outside paths as before).
+pub fn read_target(host: &dyn crate::FilesHost, sid: &str, path: &str) -> Option<crate::references::ResolvedPath> {
+    crate::references::resolve(host, sid, path)
 }
 
 /// A skill's virtual file (`readBuiltin`, `model.tsx:257-269`, anomalyco/opencode#66201):
@@ -727,11 +751,15 @@ pub async fn fetch_live_find(server: &Server, directory: &str, query: &str, limi
 }
 
 /// Builds a `TreeModel` over known files and directories; empty directories keep a placeholder
-/// sentinel child so they render with an expandable folder chevron until opened.
+/// sentinel child so they render with an expandable folder chevron until opened. Each root in
+/// `roots` keeps its own top-level folder row (`@<display>` id, bare display name shown), even
+/// when empty; roots are ordered by `sort` with the main root pinned first in the default.
 pub fn build_workspace_tree(
     files: &crate::path_index::PackedPaths,
     dirs: &BTreeSet<String>,
     expanded: &BTreeSet<String>,
+    roots: &[crate::references::FileRoot],
+    sort: crate::references::RootSort,
 ) -> TreeModel<FileNode<bool>> {
     let mut entries: Vec<(String, bool)> = files.iter().map(|p| (p.to_owned(), false)).collect();
     for d in dirs {
@@ -742,9 +770,33 @@ pub fn build_workspace_tree(
             entries.push((format!("{d}/__placeholder__"), true));
         }
     }
+    for root in roots {
+        let prefix = format!("{}/", root.root_id());
+        let has_child = files.has_prefix(&prefix) || opencode_search::path_index::btree_has_prefix(dirs, &prefix);
+        if !has_child {
+            entries.push((format!("{prefix}__placeholder__"), true));
+        }
+    }
     let mut tree = FileTree::new()
         .compact_folders(false)
         .build(entries.iter().map(|(p, placeholder)| (p.as_str(), *placeholder)));
+    for root in roots {
+        let id = root.root_id();
+        if let Some(node) = tree.get_mut(&id) {
+            node.name = root.display.clone();
+        }
+    }
+    let main_id = roots.first().map(crate::references::FileRoot::root_id);
+    tree.sort_by(|a, b| {
+        if sort == crate::references::RootSort::MainFirst {
+            let a_main = main_id.as_deref() == Some(a.path.as_str());
+            let b_main = main_id.as_deref() == Some(b.path.as_str());
+            if a_main != b_main {
+                return if a_main { std::cmp::Ordering::Less } else { std::cmp::Ordering::Greater };
+            }
+        }
+        b.dir.cmp(&a.dir).then_with(|| rune::text::compare_names(&a.name, &b.name))
+    });
     for d in expanded {
         tree.set_expanded(d, true);
     }
