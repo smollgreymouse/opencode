@@ -74,6 +74,31 @@ describe("Project.list", () => {
 })
 
 describe("Project.update", () => {
+  it.effect("stores, reads, and clears managed reference roots", () =>
+    Effect.gen(function* () {
+      const db = (yield* Database.Service).db
+      const project = yield* Project.Service
+      const id = Project.ID.make("roots")
+      yield* db
+        .insert(ProjectTable)
+        .values({ id, worktree: abs("/roots"), sandboxes: [], time_created: 1, time_updated: 1, time_active: 1 })
+        .run()
+      const references = [
+        { name: "docs", path: abs("/refs/docs"), description: "Docs" },
+        { name: "qa", path: abs("/refs/qa") },
+      ]
+      expect(yield* project.references(id)).toEqual([])
+      const updated = yield* project.update({ projectID: id, experimental: { references } })
+      expect(updated.experimental?.references).toEqual(references)
+      expect(yield* project.references(id)).toEqual(references)
+      expect((yield* project.list())[0]?.experimental?.references).toEqual(references)
+
+      const cleared = yield* project.update({ projectID: id, experimental: { references: [] } })
+      expect(cleared.experimental).toBeUndefined()
+      expect(yield* project.references(id)).toEqual([])
+    }),
+  )
+
   it.effect("updates and clears project metadata", () =>
     Effect.gen(function* () {
       const db = (yield* Database.Service).db

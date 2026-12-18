@@ -26,6 +26,7 @@ export const ProjectTable = sqliteTable("project", {
   time_archived: integer(),
   sandboxes: absoluteArrayColumn().notNull(),
   commands: text({ mode: "json" }).$type<{ start?: string }>(),
+  references: text({ mode: "json" }).$type<ProjectSchema.ManagedReference[] | null>(),
 })
 
 /** Scratch folders back sessions but are not user-managed projects. */

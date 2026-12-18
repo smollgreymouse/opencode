@@ -29,6 +29,18 @@ export const Commands = Schema.Struct({
   ),
 }).annotate({ identifier: "Project.Commands" })
 export interface Commands extends Schema.Schema.Type<typeof Commands> {}
+export const ManagedReference = Schema.Struct({
+  name: Schema.String.annotate({
+    description: "Reference alias; non-empty, without '/', whitespace, backtick or comma",
+  }),
+  path: AbsolutePath.annotate({ description: "Absolute local directory path of the reference root" }),
+  description: optional(Schema.String),
+}).annotate({ identifier: "Project.ManagedReference" })
+export interface ManagedReference extends Schema.Schema.Type<typeof ManagedReference> {}
+export const Experimental = Schema.Struct({
+  references: optional(Schema.Array(ManagedReference)),
+}).annotate({ identifier: "Project.Experimental" })
+export interface Experimental extends Schema.Schema.Type<typeof Experimental> {}
 export const Time = Schema.Struct({
   created: NonNegativeInt,
   updated: NonNegativeInt,
@@ -44,6 +56,7 @@ export const Info = Schema.Struct({
   name: optional(Schema.String),
   icon: optional(Icon),
   commands: optional(Commands),
+  experimental: optional(Experimental),
   time: Time,
   sandboxes: Schema.Array(Schema.String),
 }).annotate({ identifier: "Project" })
@@ -55,6 +68,7 @@ export const UpdateInput = Schema.Struct({
   name: optional(Schema.String),
   icon: optional(Icon),
   commands: optional(Commands),
+  experimental: optional(Experimental),
 }).annotate({ identifier: "Project.UpdateInput" })
 export interface UpdateInput extends Schema.Schema.Type<typeof UpdateInput> {}
 
