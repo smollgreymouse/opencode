@@ -761,8 +761,13 @@ pub(crate) fn review_doc_path(s: &App, sid: &str, key: &str) -> String {
     };
     if let Some(list) = s.session_root_snapshot(sid) {
         let main = main_display_for(s, sid, &directory);
+        let main_root = s.kernel.slots.untracked(&crate::review::REVIEW).sessions.get(sid)
+            .and_then(|sr| sr.main_root.as_deref());
         let Some((root, rel)) = opencode_kit::references::parse_reference_path(key) else {
-            return opencode_kit::references::format_reference_path(&main, key);
+            return match main_root {
+                Some(_) => opencode_kit::references::format_reference_path(&main, key),
+                None => key.to_owned(),
+            };
         };
         if root == "main" || root == main {
             return opencode_kit::references::format_reference_path(&main, rel);
