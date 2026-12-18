@@ -144,9 +144,10 @@ pub struct PanelRoot {
     pub path: String,
 }
 
-/// The panel roots for `directory`: the catalog's local roots minus any nested inside an
-/// earlier root (the main directory first, then config order — Asa Q2). Reference displays are
-/// unique against the main root's display name.
+/// The panel roots for `directory`: the catalog's local roots minus any nested inside another
+/// root or inside the main directory (regardless of catalog order — a worktree under another
+/// reference is excluded even when its name sorts first). Reference displays are unique against
+/// the main root's display name.
 pub fn panel_root_list(catalog: &ReferenceCatalog, directory: &str) -> Vec<PanelRoot> {
     if directory.is_empty() {
         return Vec::new();
@@ -160,23 +161,40 @@ pub fn panel_root_list(catalog: &ReferenceCatalog, directory: &str) -> Vec<Panel
             trimmed.to_owned()
         }
     };
-    let mut taken = vec![key(directory)];
-    let mut out = Vec::new();
-    for (name, root) in display_names(catalog.roots(), &reserved) {
-        let root_key = key(&root.path);
-        let nested = taken.iter().any(|parent| {
-            root_key == *parent
-                || root_key
-                    .strip_prefix(parent.as_str())
-                    .is_some_and(|rest| rest.starts_with('/'))
-        });
-        if nested {
-            continue;
-        }
-        taken.push(root_key);
-        out.push(PanelRoot { display: name, alias: root.name.clone(), path: root.path.clone() });
-    }
-    out
+    let main_key = key(directory);
+    let roots = catalog.roots();
+    let keys: Vec<String> = roots.iter().map(|root| key(&root.path)).collect();
+    let inside = |child: &str, parent: &str| {
+        child == parent
+            || child
+                .strip_prefix(parent)
+                .is_some_and(|rest| rest.starts_with('/'))
+    };
+    let kept: Vec<LocalRoot> = roots
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| {
+            let child = &keys[*i];
+            if inside(child, &main_key) {
+                return false;
+            }
+            !roots.iter().enumerate().any(|(j, _)| {
+                if j == *i {
+                    return false;
+                }
+                let parent = &keys[j];
+                if parent == child {
+                    return j < *i;
+                }
+                inside(child, parent)
+            })
+        })
+        .map(|(_, root)| root.clone())
+        .collect();
+    display_names(&kept, &reserved)
+        .into_iter()
+        .map(|(name, root)| PanelRoot { display: name, alias: root.name.clone(), path: root.path.clone() })
+        .collect()
 }
 
 /// The panel roots for `directory` as `(display, dir)` pairs.
