@@ -1,5 +1,5 @@
 //! Project › Roots: manage the project's OpenCode-side multi-root reference directories
-//! (`experimental.references` on `Project.UpdateInput`). Config-document and Harr references are
+//! (`experimental.references` on `Project.UpdateInput`). Other references (config, plugins) are
 //! not edited here; panels merge them through `/api/reference`.
 
 use opencode_i18n::t;
@@ -278,6 +278,7 @@ pub(crate) fn body<H: SettingsHost + 'static>(s: &H, p: &Pal, x: &Project) -> El
                 .child(text(project_label).font(LABEL).color(p.text))
                 .child(text(x.directory.clone()).font(COPY).color(p.muted).grow(1.0).shrink().min_w(0.0).truncate()),
         )
+        .child(text(t!("project.settings.roots.managed")).font(LABEL).color(p.text))
         .child(text(t!("project.settings.roots.description")).font(COPY).color(p.muted).wrap());
     let mut card = col()
         .key("settings-project-roots-list")
