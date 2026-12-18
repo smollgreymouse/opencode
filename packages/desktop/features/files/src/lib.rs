@@ -5,6 +5,7 @@
 #![forbid(unsafe_code)]
 
 mod cache_budget;
+mod dir_batch;
 mod download;
 mod search;
 mod sweep;
@@ -36,6 +37,7 @@ pub mod video;
 pub mod view;
 pub mod viewer;
 pub mod watch;
+mod watch_target;
 
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 
@@ -65,7 +67,7 @@ pub use ops::{
     filtered_sidebar_files, on_tree_shown, open_workspace_file, open_workspace_file_at,
     open_workspace_file_for_session, open_workspace_file_source, open_workspace_file_viewer,
     prepare_preview_reload, read_file, read_script_file, refresh_workspace_tree, request_file_search,
-    request_sidebar_file_search, retry_workspace_files, start_read, submit_files_filter,
+    request_sidebar_file_search, retry_workspace_files, set_root_sort, start_read, submit_files_filter,
     toggle_workspace_dir,
 };
 pub use poll::{key_files, poll_files, poll_reply_links};
@@ -83,6 +85,11 @@ pub struct SessionFiles {
     pub known_dirs: std::sync::Arc<BTreeSet<String>>,
     pub expanded_dirs: BTreeSet<String>,
     pub listed_dirs: BTreeSet<String>,
+    /// The session's Files tree roots (main first, then reference roots), each namespace
+    /// `@<display>/…` in `known_files`/`known_dirs`/`tree`.
+    pub roots: Vec<references::FileRoot>,
+    /// Root folder ordering in the Files tree (`main-first` default or `name`).
+    pub root_sort: references::RootSort,
     pub tree: TreeModel<FileNode<bool>>,
     /// Recently opened paths, oldest first (at most 30; the oldest drops off the front in O(1)).
     pub recent: VecDeque<String>,
@@ -174,6 +181,8 @@ impl Default for SessionFiles {
             known_dirs: path_index::empty_path_set(),
             expanded_dirs: BTreeSet::new(),
             listed_dirs: BTreeSet::new(),
+            roots: Vec::new(),
+            root_sort: references::RootSort::default(),
             tree: TreeModel::new().key("files-tree"),
             recent: VecDeque::new(),
             highlighted_filter_path: None,
@@ -457,7 +466,13 @@ impl SessionFiles {
 
     pub fn rebuild_tree(&mut self) {
         let selected: Vec<String> = self.tree.selected().map(str::to_owned).collect();
-        self.tree = build_workspace_tree(&self.known_files, &self.known_dirs, &self.expanded_dirs);
+        self.tree = build_workspace_tree(
+            &self.known_files,
+            &self.known_dirs,
+            &self.expanded_dirs,
+            &self.roots,
+            self.root_sort,
+        );
         let mut first = true;
         for id in selected {
             if self.tree.contains(&id) {
@@ -493,9 +508,12 @@ pub(crate) type DirEntries = Vec<(String, bool)>;
 pub(crate) struct DirBatch {
     pub session_id: String,
     pub dir_key: Option<path_index::DirKey>,
+    /// Canonical id of the main root folder (`@<display>`, or empty for legacy bare trees).
+    pub main_root: String,
     pub generation: u64,
     pub is_refresh: bool,
     pub missing_location: bool,
+    /// `(canonical directory id, direct entries with canonical paths)`.
     pub results: Vec<(String, Option<DirEntries>)>,
 }
 pub(crate) struct FindBatch { pub dir_key: path_index::DirKey, pub session_id: String, pub seq: u64, pub query: String, pub found: Vec<String> }
