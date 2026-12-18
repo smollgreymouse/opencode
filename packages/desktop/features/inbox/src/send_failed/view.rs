@@ -20,7 +20,6 @@ struct FooterSpec {
 
 enum FooterActions {
     None,
-    OutboxRetry,
     OutboxFailed,
     LocalFailed { can_edit: bool },
 }
@@ -151,10 +150,6 @@ pub fn footer<H: SendFailedHost + 'static>(host: &H, p: &Pal, id: &str) -> Optio
     let mut line = with_prefixed_key("send-status-", id, |k| row().key(k)).h(20.0).gap(8.0).center_y().child(text(spec.label).font(UI_SMALL).color(p.faint));
     match spec.actions {
         FooterActions::None => {}
-        FooterActions::OutboxRetry => {
-            let id = id.to_owned();
-            line = line.child(action::<H>(p, "retry-send", opencode_i18n::t!("rune.send.retry"), move |s, tx| on_outbox_retry(s, &id, tx)));
-        }
         FooterActions::OutboxFailed => {
             let retry = id.to_owned();
             line = line.child(action::<H>(p, "retry-send", opencode_i18n::t!("rune.send.retry"), move |s, tx| on_outbox_retry(s, &retry, tx)));

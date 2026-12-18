@@ -7,6 +7,7 @@
 
 mod avatar;
 mod menu;
+pub(crate) mod roots;
 
 use opencode_i18n::t;
 use opencode_kit::model::{Project, project_meta};
@@ -31,25 +32,37 @@ pub use menu::{options, options_with};
 pub enum Tab {
     #[default]
     General,
+    Roots,
     Worktrees,
     Extensions,
 }
 
 impl Tab {
-    pub const ALL: [Tab; 3] = [Tab::General, Tab::Worktrees, Tab::Extensions];
+    pub const ALL: [Tab; 4] = [Tab::General, Tab::Roots, Tab::Worktrees, Tab::Extensions];
 
     pub fn id(self) -> &'static str {
-        match self { Tab::General => "project-general", Tab::Worktrees => "project-workspaces", Tab::Extensions => "project-extensions" }
+        match self {
+            Tab::General => "project-general",
+            Tab::Roots => "project-roots",
+            Tab::Worktrees => "project-workspaces",
+            Tab::Extensions => "project-extensions",
+        }
     }
     pub fn label(self) -> &'static str {
         match self {
             Tab::General => t!("settings.general.section.general"),
+            Tab::Roots => t!("settings.tab.roots"),
             Tab::Worktrees => t!("settings.tab.workspaces"),
             Tab::Extensions => t!("settings.tab.extensions"),
         }
     }
     pub fn icon(self) -> &'static Icon {
-        match self { Tab::General => &ic::FOLDER, Tab::Worktrees => &ic::OUTLINE_WORKTREE, Tab::Extensions => &ic::EXTENSIONS }
+        match self {
+            Tab::General => &ic::FOLDER,
+            Tab::Roots => &ic::FOLDER_ADD_LEFT,
+            Tab::Worktrees => &ic::OUTLINE_WORKTREE,
+            Tab::Extensions => &ic::EXTENSIONS,
+        }
     }
 }
 
@@ -59,6 +72,7 @@ pub enum Field {
     Name,
     Icon,
     Startup,
+    Roots,
 }
 
 /// What the page holds for the project it shows.
@@ -86,6 +100,7 @@ pub struct State {
     /// (`workspaces/location.tsx:63-77`, works on both local and remote servers).
     pub missing: bool,
     pub extensions: super::project_extensions::State,
+    pub roots: roots::State,
 }
 
 /// The project `dir` names.
@@ -135,6 +150,7 @@ pub fn load(s: &mut dyn SettingsHost, dir: &str, tab: Tab) {
         });
     }
     match tab {
+        Tab::Roots => roots::load(s, dir),
         Tab::Worktrees => {
             if let Some(id) = project(s, dir).map(|p| p.id.clone()) {
                 s.list_worktrees(&id);
@@ -152,6 +168,7 @@ pub fn view<H: SettingsHost + PopupHost + 'static>(s: &H, p: &Pal, dir: &str, ta
     };
     match tab {
         Tab::General => general(s, p, &x),
+        Tab::Roots => roots::view(s, p, &x),
         Tab::Worktrees => super::worktrees::view_for(s, p, Some(&x.id)),
         Tab::Extensions => super::project_extensions::view(s, p, &x),
     }
@@ -534,6 +551,7 @@ fn save(s: &mut dyn SettingsHost, field: Field, _tx: &mut Tx) {
         }
         Field::Startup => json!({ "commands": { "start": st.startup.text } }),
         Field::Icon => avatar::icon_patch(&x.icon.color, &x.icon.override_url),
+        Field::Roots => return,
     };
     patch(s, server, &x.id, field, body);
 }
@@ -549,7 +567,7 @@ fn patch_request(s: &mut dyn SettingsHost, server: ServerKey, id: &str, field: F
     s.spawn_job(SettingsJob::ForServer { server, request });
 }
 
-fn patch(s: &mut dyn SettingsHost, server: ServerKey, id: &str, field: Field, body: Value) {
+pub(super) fn patch(s: &mut dyn SettingsHost, server: ServerKey, id: &str, field: Field, body: Value) {
     let request = SettingsRequest::PatchProject { server: server.clone(), id: id.to_owned(), field, body };
     patch_request(s, server, id, field, request);
 }
