@@ -138,6 +138,23 @@ pub trait FilesHost: opencode_kernel::AppEnv + opencode_kernel::AppFeedback {
 
     /// Working directory of session `sid`, if loaded.
     fn session_directory(&self, sid: &str) -> Option<&str>;
+    /// Session root snapshot (main + reference roots and selections), when loaded.
+    fn session_root_snapshot(&self, _sid: &str) -> Option<&opencode_kit::references::SessionRootList> {
+        None
+    }
+    /// Ensures the session root snapshot is fetched for the live server.
+    fn ensure_session_roots(&mut self, _sid: &str) {}
+    /// Row-level root switcher view for `root_key` (`@<display>` or root key).
+    fn root_switch_view(&self, _sid: &str, _root_key: &str) -> Option<opencode_kit::references::RootSwitchView> {
+        None
+    }
+    /// Opens the root switcher menu for `root_key` at `anchor`.
+    fn open_root_switch_menu(&mut self, _sid: &str, _root_key: &str, _anchor: &str, _tx: &mut Tx) {}
+    /// Relative directory prefixes inside a root's selected tree that belong to other roots or
+    /// worktree inventories and must stay hidden from the parent tree.
+    fn root_hidden_dirs(&self, _sid: &str, _canonical: &str, _directory: &str) -> Vec<String> {
+        Vec::new()
+    }
     /// Active session ID only when the routed session belongs to the currently checked-out server
     /// (outside live mode, equivalent to [`opencode_kernel::AppEnv::active_session_id`]).
     fn checked_out_active_session_id(&self) -> Option<&str> {

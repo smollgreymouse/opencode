@@ -45,12 +45,13 @@ pub(crate) fn spawn_dir_batch(
     files.pending_dir_batches.set(files.pending_dir_batches.get().saturating_add(1));
     let roots = files.sessions.get(&session_id).map(|ws| ws.roots.clone()).unwrap_or_default();
     let main_root = roots.first().map(crate::references::FileRoot::root_id).unwrap_or_default();
-    let tasks: Vec<(String, String, String, Option<String>, bool)> = dirs
+    let tasks: Vec<(String, String, String, Option<String>, bool, Vec<String>)> = dirs
         .into_iter()
         .map(|canonical| {
             let (base, rel, prefix) = crate::references::dir_target(&roots, &directory, &canonical);
             let is_main = opencode_kit::path::same(&base, &directory);
-            (canonical, base, rel, prefix, is_main)
+            let hidden = host.root_hidden_dirs(&session_id, &canonical, &directory);
+            (canonical, base, rel, prefix, is_main, hidden)
         })
         .collect();
     let fallback = tasks.iter().map(|(canonical, ..)| (canonical.clone(), None)).collect();
@@ -70,11 +71,22 @@ pub(crate) fn spawn_dir_batch(
     drop(spawn_async("file-dir-list", async move {
         let mut results = Vec::with_capacity(tasks.len());
         let mut missing = false;
-        for (canonical, base, rel, prefix, is_main) in tasks {
+        for (canonical, base, rel, prefix, is_main, hidden) in tasks {
             let entries = match fetch_live_dir_status(&server, &base, &rel).await {
                 FsFetch::Ok(entries) => Some(
                     entries
                         .into_iter()
+                        .filter(|(path, _)| {
+                            let full = if rel.is_empty() {
+                                path.trim_end_matches('/').to_owned()
+                            } else {
+                                format!("{}/{}", rel.trim_end_matches('/'), path.trim_end_matches('/'))
+                            };
+                            !hidden.iter().any(|dir| {
+                                let dir = dir.trim_matches('/');
+                                full == dir || full.starts_with(&format!("{dir}/"))
+                            })
+                        })
                         .map(|(path, is_dir)| match &prefix {
                             Some(prefix) => (format!("{prefix}{path}"), is_dir),
                             None => (path, is_dir),

@@ -397,9 +397,16 @@ impl App {
         if done.info {
             changed |= self.reconcile_child_tabs(tx.as_deref_mut());
         }
-        if ty == "session.moved" && done.info {
-            self.note_tab_titles();
-            self.ensure_session_worktrees(sid, true);
+        if ty == "session.moved" {
+            crate::workspace::roots::invalidate(self, Some(sid));
+            if done.info {
+                self.note_tab_titles();
+                self.ensure_session_worktrees(sid, true);
+            }
+        }
+        if ty == "session.root_selection.updated" {
+            crate::workspace::roots::invalidate(self, Some(sid));
+            changed = true;
         }
         if matches!(ty, "session.archived" | "session.unarchived" | "session.deleted") {
             self.session_search.invalidate();
@@ -484,6 +491,7 @@ impl App {
             && let Some(project) = data["projectID"].as_str()
         {
             self.worktree_updated(project);
+            crate::workspace::roots::invalidate(self, None);
         }
         if ty == "plugin.updated" {
             crate::settings::on_invalidate(self, crate::settings::SettingsInvalidation::PluginUpdated(data["eventLocation"]["directory"].as_str()));
@@ -568,8 +576,8 @@ impl App {
                 true
             }
             "reference.updated" => {
-                // The config's references changed: every live catalog instance re-asks
-                // (Asa Q3). Files' catalog joins this arm when its multiroot lands.
+                // The config's references changed: every live catalog instance re-asks.
+                crate::workspace::roots::invalidate(self, None);
                 self.note_references_updated()
             }
             "permission.asked" | "form.created" => {
