@@ -116,27 +116,16 @@ function touchDiffOrder(env, sid) {
     }
 }
 
-function diffSnapshot(env, sid, directory) {
+function diffSnapshot(env, sid, _directory) {
     const files = env.Diff.Files(sid);
     let cache = env.diffCache;
     if (cache == null) {
         cache = {};
         env.diffCache = cache;
     }
-    // Multi-root review paths carry their root (`@<root>/rel`): the Files tree knows only
-    // workspace files, so the main root's prefix strips while reference paths stay prefixed
-    // (they match nothing in this tree and are ignored).
-    const mainRoot = directory ? basename(directory) || "main" : null;
-    const mapped = files.map((f) => {
-        let path = f.path;
-        if (mainRoot != null && path.startsWith("@")) {
-            const slash = path.indexOf("/");
-            if (slash > 1 && path.slice(1, slash) === mainRoot) {
-                path = path.slice(slash + 1);
-            }
-        }
-        return { path, status: f.status };
-    });
+    // Review and Files share the `@<display>/rel` namespace for every root (main included), so
+    // the changed-file paths already match the Files tree's rows.
+    const mapped = files.map((f) => ({ path: f.path, status: f.status }));
     const prev = cache[sid];
     if (prev != null && prev.files.length === mapped.length) {
         let same = true;
@@ -164,22 +153,10 @@ function diffSnapshot(env, sid, directory) {
     return snap;
 }
 
-// Maps review change kinds keyed by multi-root paths (`@<root>/rel`) onto the Files tree's
-// workspace paths: the main root's prefix strips, reference roots are dropped (they are not
-// workspace files and match nothing in this tree).
-function mapWorkspaceKinds(kinds, mainRoot) {
-    if (kinds == null || mainRoot == null) return kinds;
-    const out = {};
-    for (const [path, kind] of Object.entries(kinds)) {
-        if (!path.startsWith("@")) {
-            out[path] = kind;
-            continue;
-        }
-        const slash = path.indexOf("/");
-        if (slash === -1 || path.slice(1, slash) !== mainRoot) continue;
-        out[path.slice(slash + 1)] = kind;
-    }
-    return out;
+// Maps review change kinds onto the Files tree's paths: both trees namespace every root as
+// `@<display>/rel`, so the review kinds apply directly.
+function mapWorkspaceKinds(kinds, _mainRoot) {
+    return kinds;
 }
 
 // Resolves change badges and their memo version: prefers an active `review.changes` provider
@@ -231,26 +208,94 @@ function sidebar(env, view, props, tree, path, side) {
     const locale = env.I18n.Locale().id;
     const look = `${locale}:${String(view.dark)}`;
     const atEnd = side === "end";
-    const header = view.Memo("files-sidebar-header-slot", `${props.directory}:${path || ""}:${side}:${look}`, () => {
-        const items = [title(env, props.directory), ui.spacer()];
-        if (path) {
-            items.push(ui.openInButton({ key: "files-open-in", path }));
+    const viewPrefs = env.filesView.Get();
+    const rootSort = viewPrefs.rootSort || "main-first";
+    if (env._rootSort !== rootSort) {
+        env._rootSort = rootSort;
+        tree.SetRootSort(rootSort);
+    }
+    const rootIds = tree.RootIds ? tree.RootIds() : [];
+    const rootsMode = viewPrefs.rootsMode || "expand";
+    const header = view.Memo(
+        "files-sidebar-header-slot",
+        `${props.directory}:${path || ""}:${side}:${look}:${rootIds.length}:${rootsMode}:${rootSort}`,
+        () => {
+            const items = [title(env, props.directory), ui.spacer()];
+            if (path) {
+                items.push(ui.openInButton({ key: "files-open-in", path }));
+            }
+            if (rootIds.length > 0) {
+                items.push(
+                    ui.segmented({
+                        key: "files-roots-seg",
+                        shrink: true,
+                        value: rootsMode,
+                        items: [
+                            {
+                                id: "expand",
+                                icon: "review-expand-lines",
+                                label: env.I18n.T("ui.sessionReviewV2.expandRoots"),
+                                key: "files-roots-expand",
+                            },
+                            {
+                                id: "collapse",
+                                icon: "review-collapse-lines",
+                                label: env.I18n.T("ui.sessionReviewV2.collapseRoots"),
+                                key: "files-roots-collapse",
+                            },
+                        ],
+                        onChange: (event) => {
+                            const mode = event.value === "expand" ? "expand" : "collapse";
+                            env.filesView.Set({ ...env.filesView.Get(), rootsMode: mode });
+                            for (const id of rootIds) {
+                                if (mode === "expand") tree.Expand(id);
+                                else tree.Collapse(id);
+                            }
+                        },
+                    }),
+                    ui.iconButton({
+                        key: "files-roots-sort",
+                        icon: "sliders",
+                        label: env.I18n.T("ui.sessionReviewV2.sortRoots"),
+                        help: env.I18n.T("ui.sessionReviewV2.sortRoots"),
+                        onPress: async () => {
+                            const items = [
+                                {
+                                    id: "main-first",
+                                    title: env.I18n.T("ui.sessionReviewV2.sortRoots.mainFirst"),
+                                    checked: rootSort === "main-first",
+                                },
+                                {
+                                    id: "name",
+                                    title: env.I18n.T("ui.sessionReviewV2.sortRoots.name"),
+                                    checked: rootSort === "name",
+                                },
+                            ];
+                            const picked = await env.Menu.OpenAsync({ anchorKey: "files-roots-sort", items, minWidth: 180 });
+                            if (picked == null || picked === rootSort) return;
+                            env.filesView.Set({ ...env.filesView.Get(), rootSort: picked });
+                            env._rootSort = picked;
+                            tree.SetRootSort(picked);
+                        },
+                    })
+                );
+            }
+            return ui.col({ w: "full" }, [
+                ui.row(
+                    {
+                        key: "files-sidebar-header",
+                        w: "full",
+                        h: 48,
+                        pl: atEnd ? 16 : 54,
+                        pr: atEnd ? 54 : 16,
+                        gap: 8,
+                        align: "center",
+                    },
+                    items
+                ),
+            ]);
         }
-        return ui.col({ w: "full" }, [
-            ui.row(
-                {
-                    key: "files-sidebar-header",
-                    w: "full",
-                    h: 48,
-                    pl: atEnd ? 16 : 54,
-                    pr: atEnd ? 54 : 16,
-                    gap: 8,
-                    align: "center",
-                },
-                items
-            ),
-        ]);
-    });
+    );
     const filter = view.Memo("files-filter-slot", `${env.filter.Version()}:${look}`, () =>
         ui.col({ w: "full" }, [
             ui.field({
