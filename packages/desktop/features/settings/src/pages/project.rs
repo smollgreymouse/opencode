@@ -14,7 +14,9 @@ use opencode_kit::model::{Project, project_meta};
 use opencode_kit::servers::ServerKey;
 use opencode_ui::focus::FocusExt;
 use opencode_ui::popup::PopupHost;
-use rune::{Color, Cursor, Drag, El, Icon, Phase, Span, TextEdit, TextStyle, Tx, col, el, icon, rich, row, text};
+use opencode_ui::widgets::{DialogKind, DialogSize, Fit, button, dialog_card, dialog_window, sized_modal};
+use rune::{Color, Cursor, Drag, El, Icon, Phase, Span, TextEdit, TextStyle, Tx, col, el, icon, rich, row, spacer, text};
+use rune_kit::ButtonVariant;
 use rune_theme_opencode::icons as ic;
 use serde_json::{Value, json};
 use opencode_ui::palette::{Elevate as _, Pal, kit};
@@ -74,9 +76,18 @@ pub enum Field {
     Roots,
 }
 
+/// The project edit modal opened over the app (Edit project).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EditDialog {
+    pub dir: String,
+    pub tab: Tab,
+}
+
 /// What the page holds for the project it shows.
 #[derive(Default)]
 pub struct State {
+    /// The open Edit project modal, if any.
+    pub edit_dialog: Option<EditDialog>,
     /// The server whose project `dir` the fields were filled for.
     pub server: Option<ServerKey>,
     /// The project the fields were filled for.
@@ -522,7 +533,8 @@ pub fn poll(s: &mut dyn SettingsHost, _tx: &mut Tx) -> bool {
         if st.server.is_none() || (st.project_id.is_empty() && st.dir.is_empty()) {
             return false;
         }
-        let force = !(open && matches!(pages.page, Page::Project(_, Tab::General)));
+        let dialog_general = st.edit_dialog.as_ref().is_some_and(|d| d.tab == Tab::General && d.dir == st.dir);
+        let force = !(open && matches!(pages.page, Page::Project(_, Tab::General))) && !dialog_general;
         if !st.project_id.is_empty() && !has_dirty_fields(st, force) {
             return false;
         }
@@ -569,10 +581,99 @@ pub(super) fn patch(s: &mut dyn SettingsHost, server: ServerKey, id: &str, field
     });
 }
 
-/// Opens Settings on project `dir`'s own General page (Edit project).
+/// Opens the Edit project modal on project `dir`.
 pub fn edit_project(s: &mut dyn SettingsHost, dir: &str, tx: &mut Tx) {
+    open_edit_dialog(s, dir, tx);
+}
+
+/// Opens the Edit project modal on project `dir`.
+pub fn open_edit_dialog(s: &mut dyn SettingsHost, dir: &str, tx: &mut Tx) {
+    s.settings_pages_mut().project.edit_dialog = Some(EditDialog { dir: dir.to_owned(), tab: Tab::General });
+    load(s, dir, Tab::General);
     tx.instant();
-    crate::open_settings_tx(s, Page::Project(dir.to_owned(), Tab::General), tx);
+}
+
+/// Switches the Edit project modal to `tab` for `dir`.
+fn open_edit_dialog_tab(s: &mut dyn SettingsHost, dir: &str, tab: Tab, tx: &mut Tx) {
+    let prev = {
+        let Some(dialog) = s.settings_pages_mut().project.edit_dialog.as_mut() else { return };
+        if dialog.dir != dir {
+            return;
+        }
+        let prev = dialog.tab;
+        dialog.tab = tab;
+        prev
+    };
+    if prev == Tab::General && tab != Tab::General {
+        flush_dirty(s, true);
+    }
+    load(s, dir, tab);
+    tx.instant();
+}
+
+/// Closes the Edit project modal, flushing General's pending edits.
+pub fn close_edit_dialog(s: &mut dyn SettingsHost, tx: &mut Tx) {
+    if s.settings_pages_mut().project.edit_dialog.take().is_none() {
+        return;
+    }
+    flush_dirty(s, true);
+    tx.instant();
+}
+
+/// The Edit project modal: General and Roots over the app.
+pub fn dialog_view<H: SettingsHost + PopupHost + 'static>(s: &H, p: &Pal, cx: &rune::Cx<H>) -> Vec<El> {
+    let Some(dialog) = s.settings_pages().project.edit_dialog.clone() else {
+        return Vec::new();
+    };
+    let Some(x) = project(s, &dialog.dir).cloned() else {
+        return Vec::new();
+    };
+    let title = t!("dialog.project.edit.title");
+    let tabs = row().key("project-edit-tabs").w_full().gap(4.0).px(16.0).py(8.0);
+    let tabs = [Tab::General, Tab::Roots].into_iter().fold(tabs, |row_el, tab| {
+        let dir = dialog.dir.clone();
+        let label = tab.label();
+        let variant = if tab == dialog.tab { ButtonVariant::Neutral } else { ButtonVariant::Ghost };
+        row_el.child(
+            button(label, variant)
+                .on_press(move |s: &mut H, tx: &mut Tx| open_edit_dialog_tab(s, &dir, tab, tx))
+                .build(&kit(p))
+                .key(format!("project-edit-tab-{}", tab.id())),
+        )
+    });
+    let body = match dialog.tab {
+        Tab::Roots => roots::body(s, p, &x),
+        _ => general(s, p, &x),
+    };
+    let viewport = col().w_full().shrink().min_h(0.0).scroll_fade(rune::ScrollFade::strength(16.0));
+    let scroll = opencode_ui::scroller::scroller("project-edit-scroll").build::<H>(p, viewport, body);
+    let close = crate::dialog_close_button::<H>(p, "project-edit-close", move |s: &mut H, tx: &mut Tx| close_edit_dialog(s, tx));
+    let footer = row().key("project-edit-footer").w_full().padding(16.0).gap(8.0)
+        .child(spacer())
+        .child(
+            button(t!("common.close"), ButtonVariant::Neutral)
+                .on_press(|s: &mut H, tx: &mut Tx| close_edit_dialog(s, tx))
+                .build(&kit(p))
+                .key("project-edit-done"),
+        );
+    let card = dialog_card(p, DialogKind::Form)
+        .key("project-edit-card")
+        .role("dialog")
+        .label(title)
+        .clip_soft(0.0)
+        .modal_tx(true, |s: &mut H, tx: &mut Tx| close_edit_dialog(s, tx))
+        .child(
+            row().key("project-edit-header").w_full().padding(16.0).gap(8.0).center_y()
+                .child(text(title).font(opencode_ui::dialog::TITLE).color(p.text).grow(1.0))
+                .child(close),
+        )
+        .child(rune::hairline(p.border).w_full())
+        .child(tabs)
+        .child(rune::hairline(p.border).w_full())
+        .child(scroll)
+        .child(rune::hairline(p.border).w_full())
+        .child(footer);
+    sized_modal("project-edit-dialog", p, DialogSize::Large, Fit::Content, dialog_window(cx, s.zoom()), card)
 }
 
 /// Renames project `dir` as a Projects row's field has it (`createInlineRename`).
