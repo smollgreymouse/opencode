@@ -271,15 +271,16 @@ pub fn set_root_sort(host: &mut dyn ReviewHost, sid: &str, sort: &str) {
 }
 
 /// The reference roots' `(display, config alias)` pairs annotation keys resolve against
-/// (Asa 4а: canonical keys use the stable config alias, not the mutable display name).
+/// (Asa 4а: canonical keys use the stable config alias, not the mutable display name). Uses the
+/// same panel-root list (nested roots excluded) as the Files tree so both panels' display names
+/// map a canonical `@configAlias/rel` key identically.
 pub fn annotation_roots(
     catalog: &opencode_kit::references::ReferenceCatalog,
     directory: &str,
 ) -> Vec<(String, String)> {
-    let reserved = opencode_kit::references::main_display(directory);
-    opencode_kit::references::display_names(catalog.roots(), &reserved)
+    opencode_kit::references::panel_root_list(catalog, directory)
         .into_iter()
-        .map(|(display, local)| (display, local.name.clone()))
+        .map(|root| (root.display, root.alias))
         .collect()
 }
 
@@ -498,6 +499,13 @@ impl Default for ReviewPane {
 }
 
 impl ReviewPane {
+    /// Whether the loaded reference catalog belongs to `directory`.
+    pub fn refs_match_directory(&self, directory: &str) -> bool {
+        self.refs_key
+            .as_ref()
+            .is_some_and(|(_, dir)| opencode_kit::path::same(dir, directory))
+    }
+
     /// Returns session `sid`'s review when it belongs to `live_base` (or fixture/offline state
     /// when `live_base` is `None`).
     pub fn session_for(&self, sid: &str, live_base: Option<&str>) -> Option<&SessionReview> {

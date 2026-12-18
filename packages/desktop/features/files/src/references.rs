@@ -125,6 +125,32 @@ pub(crate) fn dir_target(roots: &[FileRoot], directory: &str, dir: &str) -> (Str
     (directory.to_owned(), dir.to_owned(), None)
 }
 
+/// A bare workspace-relative path names a file of the main root: with a namespaced tree it
+/// becomes `@<main_display>/<path>` so tabs, documents, and tree selection share one id. Before
+/// the tree loads on a live session the main display still comes from the session directory.
+pub(crate) fn canonical_open_path(host: &dyn FilesHost, sid: &str, path: &str) -> String {
+    if references::parse_reference_path(path).is_some() || crate::data::is_outside(path) {
+        return path.to_owned();
+    }
+    let main = host
+        .files()
+        .sessions
+        .get(sid)
+        .and_then(|ws| ws.roots.first())
+        .map(|root| root.display.clone())
+        .or_else(|| {
+            host.is_live()
+                .then(|| host.session_directory(sid))
+                .flatten()
+                .filter(|dir| !dir.is_empty())
+                .map(references::main_display)
+        });
+    match main {
+        Some(display) => references::format_reference_path(&display, path),
+        None => path.to_owned(),
+    }
+}
+
 /// Resolves a Files path to the server folder and relative path it names: namespaced
 /// `@<display>/<rel>` paths map through the session roots; bare paths keep the session folder.
 pub fn resolve(host: &dyn FilesHost, sid: &str, path: &str) -> Option<ResolvedPath> {
