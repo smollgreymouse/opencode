@@ -233,6 +233,10 @@ export type SessionMessageToolStateRunning1 = {
   data?: JsonValue
 }
 
+export type SessionRootRootID = string
+
+export type SessionRootRootKey = string
+
 export type ModelType =
   | "chat"
   | "decision"
@@ -541,6 +545,12 @@ export type ConfigIdentityToken = "access" | "id"
 export type ConfigShellOption = { path: string; name: string; acceptable: boolean }
 
 export type LocationPublicRef = { directory: AbsolutePath }
+
+export type SessionRootHistoryEntry = {
+  directory: AbsolutePath
+  selected: boolean
+  lastSeen: number | "Infinity" | "-Infinity" | "NaN"
+}
 
 export type FileSystemWrite = { path: AbsolutePath }
 
@@ -1397,6 +1407,22 @@ export type V2EventServerConnected = {
   data: { stream?: string | undefined }
 }
 
+export type SessionRootInfo = {
+  rootID: SessionRootRootID
+  rootKey: SessionRootRootKey
+  kind: "main" | "reference"
+  aliases: Array<string>
+  configuredDirectory: AbsolutePath
+  baseDirectory: AbsolutePath
+  directory: AbsolutePath
+  projectID: ProjectID
+  display: string
+  baseName: string
+  worktreeName?: string
+  isGit: boolean
+  history: Array<SessionRootHistoryEntry>
+}
+
 export type ReferenceSource = ReferenceLocalSource | ReferenceGitSource
 
 export type WorktreeList = Array<WorktreeDirectory>
@@ -1616,7 +1642,29 @@ export type SessionMoved = {
   type: "session.moved"
   durable: { aggregateID: string; seq: EventSeq; version: 1 }
   location?: LocationRef
-  data: { sessionID: SessionID; location: LocationRef; projectID: ProjectID; subpath?: RelativePath }
+  data: {
+    sessionID: SessionID
+    location: LocationRef
+    projectID: ProjectID
+    subpath?: RelativePath
+    rootRevision?: number
+  }
+}
+
+export type SessionRootSelectionUpdated = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "session.root_selection.updated"
+  durable: { aggregateID: string; seq: EventSeq; version: 1 }
+  location?: LocationRef
+  data: {
+    sessionID: SessionID
+    rootID: string
+    directory: AbsolutePath
+    previousDirectory?: AbsolutePath
+    rootRevision: number
+  }
 }
 
 export type SessionRenamed = {
@@ -2813,6 +2861,8 @@ export type SessionInboxMove = {
   payload: SessionInboxMovePayload
 }
 
+export type SessionRootList = { revision: number; roots: Array<SessionRootInfo> }
+
 export type ReferenceInfo = {
   name: string
   path: AbsolutePath
@@ -2898,6 +2948,7 @@ export type SessionInfo = {
   time: { created: number; updated: number; busy?: number; idle?: number; viewed?: number; archived?: number }
   title?: string
   subpath?: RelativePath
+  rootRevision?: number
   metadata?: SessionMetadata
   permissions?: PermissionRuleset
   revert?: SessionRevert
@@ -3350,6 +3401,8 @@ export type SpacePage = SpaceSnapshot | SpaceDelta
 
 export type PushInfo = { settings: PushSettings; devices: Array<PushDevice>; sessions: { [x: string]: PushBell } }
 
+export type SessionRootResponse = { data: SessionRootList }
+
 export type AgentInfo = {
   id: AgentID
   name: string
@@ -3527,6 +3580,7 @@ export type SessionEventDurable =
   | SessionAgentSelected
   | SessionModelSelected
   | SessionMoved
+  | SessionRootSelectionUpdated
   | SessionRenamed
   | SessionMetadataUpdated
   | SessionPermissions
@@ -3586,6 +3640,7 @@ export type V2Event =
   | SessionAgentSelected
   | SessionModelSelected
   | SessionMoved
+  | SessionRootSelectionUpdated
   | SessionRenamed
   | SessionMetadataUpdated
   | SessionPermissions
@@ -4626,6 +4681,7 @@ export type ExperimentalSessionImportInput = {
     }
     readonly title?: string
     readonly subpath?: string
+    readonly rootRevision?: number
     readonly metadata?: { readonly [x: string]: JsonValue }
     readonly permissions?: ReadonlyArray<{
       readonly action: string
@@ -4721,6 +4777,18 @@ export type ExperimentalSessionLogInput = {
 }
 
 export type ExperimentalSessionLogOutput = SessionLogItem
+
+export type ExperimentalServerSessionRootListInput = { readonly sessionID: string }
+
+export type ExperimentalServerSessionRootListOutput = SessionRootResponse["data"]
+
+export type ExperimentalServerSessionRootSwitchInput = {
+  readonly sessionID: string
+  readonly rootID: string
+  readonly directory: string
+}
+
+export type ExperimentalServerSessionRootSwitchOutput = SessionRootResponse["data"]
 
 export type MessageListInput = {
   readonly sessionID: string
@@ -5264,6 +5332,7 @@ export type EventSubscribeInput = {
         | "session.agent.selected"
         | "session.model.selected"
         | "session.moved"
+        | "session.root_selection.updated"
         | "session.renamed"
         | "session.metadata.updated"
         | "session.permissions"
