@@ -345,6 +345,7 @@ pub struct SessionRootHistory {
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionRoot {
+    #[serde(rename = "rootID")]
     pub root_id: String,
     pub root_key: String,
     pub kind: String,
@@ -353,6 +354,7 @@ pub struct SessionRoot {
     pub configured_directory: String,
     pub base_directory: String,
     pub directory: String,
+    #[serde(rename = "projectID")]
     pub project_id: String,
     pub display: String,
     #[serde(default)]
