@@ -74,19 +74,19 @@ async fn run_live_find(
     srv: Server,
     directory: String,
     session_id: String,
-    roots: Vec<(String, String)>,
+    roots: Vec<(String, String, Vec<String>)>,
     seq: u64,
     query: String,
     active: std::sync::Arc<std::sync::atomic::AtomicBool>,
 ) -> crate::FindBatch {
     let dir_key = crate::path_index::DirKey::live(&srv.base, &directory);
-    let targets: Vec<(String, String)> = if roots.is_empty() {
-        vec![(directory, String::new())]
+    let targets: Vec<(String, String, Vec<String>)> = if roots.is_empty() {
+        vec![(directory, String::new(), Vec::new())]
     } else {
         roots
     };
     let mut found = Vec::new();
-    for (base, prefix) in targets {
+    for (base, prefix, hidden) in targets {
         if !active.load(std::sync::atomic::Ordering::Acquire) {
             found.clear();
             break;
@@ -100,6 +100,13 @@ async fn run_live_find(
         })
         .await;
         for hit in hits {
+            let hit_path = hit.trim_matches('/');
+            if hidden.iter().any(|dir| {
+                let dir = dir.trim_matches('/');
+                hit_path == dir || hit_path.starts_with(&format!("{dir}/"))
+            }) {
+                continue;
+            }
             let path = if prefix.is_empty() { hit } else { format!("{prefix}{hit}") };
             if !found.contains(&path) {
                 found.push(path);
@@ -117,7 +124,7 @@ pub(crate) fn submit_file_search(
     server_base: String,
     srv: Server,
     directory: String,
-    roots: Vec<(String, String)>,
+    roots: Vec<(String, String, Vec<String>)>,
     seq: u64,
     query: String,
 ) {
@@ -720,7 +727,7 @@ pub fn build_workspace_tree(
     for root in roots {
         let id = root.root_id();
         if let Some(node) = tree.get_mut(&id) {
-            node.name = root.display.clone();
+            node.name = root.row_label();
         }
     }
     let main_id = roots.first().map(crate::references::FileRoot::root_id);

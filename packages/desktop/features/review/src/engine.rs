@@ -56,6 +56,19 @@ pub fn apply_reply(host: &mut dyn ReviewHost, reply: ReviewReply, tx: &mut Tx) {
 
 /// Lands the reads in flight; reads again after file events while the changes show.
 pub fn poll(host: &mut dyn ReviewHost, tx: &mut Tx) -> bool {
+    if let Some(sid) = host.active_session_id().map(str::to_owned) {
+        host.ensure_session_roots(&sid);
+        let roots_revision = host.session_root_snapshot(&sid).map(|list| list.revision);
+        let directory = host.session_directory(&sid).unwrap_or_default().to_owned();
+        let stale = host.review().sessions.get(&sid).is_some_and(|sr| {
+            sr.root_revision != roots_revision || sr.root_directory != directory
+        });
+        if stale {
+            let review = host.review_mut();
+            review.revision = review.revision.wrapping_add(1).max(1);
+            review.refresh.step(RefreshEvent::Immediate);
+        }
+    }
     let mut changed = if host.review_surface_visible() && opencode_code_view::any_pending_docs() {
         crate::mobile::poll_syntax(host, tx)
     } else {
@@ -276,7 +289,15 @@ pub fn show(host: &mut dyn ReviewHost, sid: &str, tx: &mut Tx) {
 /// refresh when a Review diff surface is visible, or an immediate lightweight summary refresh on
 /// step/execution/revert events while the side pane or a Review surface is shown.
 pub fn note_event(host: &mut dyn ReviewHost, ty: &str, data: &Value) -> bool {
-    if !matches!(ty, "filesystem.changed" | "session.execution.succeeded" | "session.step.ended" | "session.revert.committed") {
+    if !matches!(
+        ty,
+        "filesystem.changed"
+            | "session.execution.succeeded"
+            | "session.step.ended"
+            | "session.revert.committed"
+            | "session.moved"
+            | "session.root_selection.updated"
+    ) {
         return false;
     }
     if !host.route_matches_server() {
@@ -751,11 +772,9 @@ fn stamp_all_sessions(host: &mut dyn ReviewHost, mut f: impl FnMut(&mut SessionR
         sr.stamp += 1;
     }
 }
-
 fn related_directory(a: &str, b: &str) -> bool {
     opencode_kit::path::contains(a, b) || opencode_kit::path::contains(b, a)
 }
-
 impl ReviewPane {
     /// Approximate heap bytes retained by open session diffs, change trees, file metadata, narrow
     /// diffs, untracked folder maps, cached review snapshots, and VCS metadata (deduplicating

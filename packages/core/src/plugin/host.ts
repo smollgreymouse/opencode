@@ -30,6 +30,7 @@ import { Provider } from "../provider.js"
 import { PushList } from "../push/list.js"
 import { PushSender } from "../push/sender.js"
 import { Reference } from "../reference.js"
+import { SessionRoots } from "../session/root.js"
 import { Rpc } from "../rpc.js"
 import { AbsolutePath, type DeepMutable } from "../schema.js"
 import { Skill } from "../skill.js"
@@ -71,8 +72,9 @@ export const makeFactory = Effect.fn("PluginHost.makeFactory")(function* (plugin
   const environment = yield* Environment.Service
   const forms = yield* Form.Service
   const location = yield* Location.Service
-  const reference = yield* Reference.Service
-  const rpc = yield* Rpc.Service
+    const reference = yield* Reference.Service
+    const sessionRoots = yield* SessionRoots.Service
+    const rpc = yield* Rpc.Service
   const skill = yield* Skill.Service
   const tools = yield* Tool.Service
   const vcs = yield* Vcs.Service
@@ -511,6 +513,17 @@ export const makeFactory = Effect.fn("PluginHost.makeFactory")(function* (plugin
     plugin: {
       list: () => response(plugin.list()),
     },
+    roots: {
+      list: (sessionID) =>
+        sessionRoots
+          .list(sessionID)
+          .pipe(Effect.mapError((error) => (error._tag === "SessionRoot.NotFoundError" ? "Session not found" : error.message))),
+      select: (input) => sessionRoots.select(input).pipe(Effect.mapError((error) => error.message)),
+      resolveRoot: (sessionID, selector) =>
+        sessionRoots
+          .resolveRoot(sessionID, selector)
+          .pipe(Effect.mapError((error) => (error._tag === "SessionRoot.NotFoundError" ? "Session not found" : error.message))),
+    },
     reference: {
       list: () => response(reference.list()),
       reload: reference.reload,
@@ -747,6 +760,7 @@ export const requirements = LayerNode.group([
   Form.node,
   Location.node,
   Reference.node,
+  SessionRoots.node,
   Rpc.node,
   Skill.node,
   Tool.node,

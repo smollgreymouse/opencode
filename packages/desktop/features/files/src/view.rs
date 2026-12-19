@@ -6,6 +6,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::{Rc, Weak};
 
+use opencode_i18n::t;
 use opencode_ui::keymap::Bind;
 use opencode_ui::panel_chrome as chrome;
 use opencode_ui::popup::{Item, Menu};
@@ -307,7 +308,30 @@ pub fn workspace_tree_view_with_pick<H: FilesHost + 'static>(
                         });
                     }
                 }
-                let r = r.children(status.map(|st| chrome::change_letter(&pal, st).ml(6.0)));
+                let root_key = id.starts_with('@').then(|| id.to_string());
+                let mut r = r.children(status.map(|st| chrome::change_letter(&pal, st).ml(6.0)));
+                if is_dir && tr.depth == 0 && let Some(root_key) = root_key
+                    && let Some(view) = s.root_switch_view(&sid_rows, &root_key)
+                {
+                    let anchor = format!("files-root-switch-{}-{}", sid_rows, root_key.trim_start_matches('@'));
+                    let sid_menu = sid_rows.clone();
+                    let key_menu = root_key.clone();
+                    let switch = text(if view.can_switch { " ▾" } else { "" })
+                        .font(UI_SMALL)
+                        .color(if view.can_switch { pal.muted } else { pal.faint })
+                        .label(if view.can_switch { t!("rune.files.root.worktree") } else { "" })
+                        .on_press(move |s: &mut H, tx: &mut Tx| {
+                            tx.instant();
+                            s.open_root_switch_menu(&sid_menu, &key_menu, &anchor, tx);
+                        });
+                    r = r.children(Some(
+                        rune::row()
+                            .gap(4.0)
+                            .align(rune::Align::Center)
+                            .ml(6.0)
+                            .child(switch),
+                    ));
+                }
                 attach_open_in_context::<H>(r, id)
             },
         )

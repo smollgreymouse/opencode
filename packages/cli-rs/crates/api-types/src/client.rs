@@ -691,6 +691,27 @@ pub fn experimental_session_log(input: &ExperimentalSessionLogInput) -> Call<Sse
     call
 }
 
+/// `GET /api/experimental/session-root/:sessionID` (`list`)
+pub fn experimental_server_session_root_list(
+    input: &ExperimentalServerSessionRootListInput,
+) -> Call<ExperimentalServerSessionRootListOutput> {
+    let mut call = Call::new("GET", String::new(), Reply::Data, 200, &[400, 401, 404]);
+    call.path = format!("/api/experimental/session-root/{}", call.param(&input.session_id));
+    call
+}
+
+/// `POST /api/experimental/session-root/:sessionID/switch` (`switch`)
+pub fn experimental_server_session_root_switch(
+    input: &ExperimentalServerSessionRootSwitchInput,
+) -> Call<ExperimentalServerSessionRootSwitchOutput> {
+    let mut call = Call::new("POST", String::new(), Reply::Data, 200, &[400, 401, 404]);
+    call.path = format!("/api/experimental/session-root/{}/switch", call.param(&input.session_id));
+    call.object();
+    call.field("rootID", &input.root_id);
+    call.field("directory", &input.directory);
+    call
+}
+
 /// `GET /api/session/:sessionID/message` (`list`)
 pub fn message_list(input: &MessageListInput) -> Call<MessageListOutput> {
     let mut call = Call::new("GET", String::new(), Reply::Json, 200, &[400, 401, 404, 500]);
@@ -2971,6 +2992,20 @@ pub fn probe(name: &str, input: &serde_json::Value) -> Option<Result<Call<serde_
                 session_id: field(input, "sessionID")?,
                 after: field(input, "after")?,
                 follow: field(input, "follow")?,
+            })
+            .cast())
+        })()),
+        "experimental.server.session-root.list" => Some((|| {
+            Ok(experimental_server_session_root_list(&ExperimentalServerSessionRootListInput {
+                session_id: field(input, "sessionID")?,
+            })
+            .cast())
+        })()),
+        "experimental.server.session-root.switch" => Some((|| {
+            Ok(experimental_server_session_root_switch(&ExperimentalServerSessionRootSwitchInput {
+                session_id: field(input, "sessionID")?,
+                root_id: field(input, "rootID")?,
+                directory: field(input, "directory")?,
             })
             .cast())
         })()),

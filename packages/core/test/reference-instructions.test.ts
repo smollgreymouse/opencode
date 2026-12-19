@@ -1,20 +1,29 @@
 import { describe, expect } from "bun:test"
 import { Effect, Layer } from "effect"
 import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
-import { AbsolutePath } from "@opencode/core/schema"
-import { Reference } from "@opencode/core/reference"
 import { ReferenceInstructions } from "@opencode/core/reference/instructions"
+import { SessionRoots } from "@opencode/core/session/root"
 import { it } from "./lib/effect"
 import { readInitial, readUpdate } from "./lib/instructions"
 
-const instructionsLayer = (referenceLayer: Layer.Layer<Reference.Service>) =>
-  AppNodeBuilder.build(ReferenceInstructions.node, [Reference.node.replace(referenceLayer)])
+type Effective = { name: string; path: string; description?: string }
+
+const sessionID = "ses_reference_instructions" as never
+
+const instructionsLayer = (list: () => Effect.Effect<Effective[]>) =>
+  AppNodeBuilder.build(ReferenceInstructions.node, [
+    SessionRoots.node.replace(
+      Layer.mock(SessionRoots.Service, {
+        effectiveReferences: () => list(),
+      }),
+    ),
+  ])
 
 describe("ReferenceInstructions", () => {
   it.effect("lists available references in the instructions", () =>
     Effect.gen(function* () {
       const instructions = yield* ReferenceInstructions.Service
-      const generation = yield* readInitial(yield* instructions.load())
+      const generation = yield* readInitial(yield* instructions.load(sessionID))
 
       expect(generation.text).toContain("<available_references>")
       expect(generation.text).toContain("<name>docs</name>")
@@ -22,22 +31,8 @@ describe("ReferenceInstructions", () => {
       expect(generation.text).toContain("<description>Use for product documentation</description>")
     }).pipe(
       Effect.provide(
-        instructionsLayer(
-          Layer.mock(Reference.Service, {
-            list: () =>
-              Effect.succeed([
-                Reference.Info.make({
-                  name: "docs",
-                  path: AbsolutePath.make("/docs"),
-                  description: "Use for product documentation",
-                  source: Reference.LocalSource.make({
-                    type: "local",
-                    path: AbsolutePath.make("/docs"),
-                    description: "Use for product documentation",
-                  }),
-                }),
-              ]),
-          }),
+        instructionsLayer(() =>
+          Effect.succeed([{ name: "docs", path: "/docs", description: "Use for product documentation" }]),
         ),
       ),
     ),
@@ -46,49 +41,28 @@ describe("ReferenceInstructions", () => {
   it.effect("omits instructions when no references are available", () =>
     Effect.gen(function* () {
       const instructions = yield* ReferenceInstructions.Service
-      const generation = yield* readInitial(yield* instructions.load())
+      const generation = yield* readInitial(yield* instructions.load(sessionID))
       expect(generation.text).toBe("")
-    }).pipe(Effect.provide(instructionsLayer(Layer.mock(Reference.Service, { list: () => Effect.succeed([]) })))),
+    }).pipe(Effect.provide(instructionsLayer(() => Effect.succeed([])))),
   )
 
   it.effect("omits references without descriptions", () =>
     Effect.gen(function* () {
       const instructions = yield* ReferenceInstructions.Service
-      const generation = yield* readInitial(yield* instructions.load())
+      const generation = yield* readInitial(yield* instructions.load(sessionID))
       expect(generation.text).toBe("")
-    }).pipe(
-      Effect.provide(
-        instructionsLayer(
-          Layer.mock(Reference.Service, {
-            list: () =>
-              Effect.succeed([
-                Reference.Info.make({
-                  name: "docs",
-                  path: AbsolutePath.make("/docs"),
-                  source: Reference.LocalSource.make({ type: "local", path: AbsolutePath.make("/docs") }),
-                }),
-              ]),
-          }),
-        ),
-      ),
-    ),
+    }).pipe(Effect.provide(instructionsLayer(() => Effect.succeed([{ name: "docs", path: "/docs" }])))),
   )
 
   it.effect("announces added, changed, and removed references in one delta", () => {
-    const reference = (name: string, description: string) =>
-      Reference.Info.make({
-        name,
-        path: AbsolutePath.make(`/${name}`),
-        description,
-        source: Reference.LocalSource.make({ type: "local", path: AbsolutePath.make(`/${name}`), description }),
-      })
-    let references = [reference("docs", "Use for product documentation"), reference("legacy", "Use for old code")]
+    const reference = (name: string, description: string) => ({ name, path: `/${name}`, description })
+    let references: Effective[] = [reference("docs", "Use for product documentation"), reference("legacy", "Use for old code")]
     return Effect.gen(function* () {
       const instructions = yield* ReferenceInstructions.Service
-      const initialized = yield* readInitial(yield* instructions.load())
+      const initialized = yield* readInitial(yield* instructions.load(sessionID))
 
       references = [reference("docs", "Use for API documentation"), reference("examples", "Use for examples")]
-      expect((yield* readUpdate(yield* instructions.load(), initialized)).text).toBe(
+      expect((yield* readUpdate(yield* instructions.load(sessionID), initialized)).text).toBe(
         [
           "New project references are available in addition to those previously listed:",
           "  <reference>",
@@ -105,8 +79,6 @@ describe("ReferenceInstructions", () => {
           "The following project references are no longer available and must not be used: legacy.",
         ].join("\n"),
       )
-    }).pipe(
-      Effect.provide(instructionsLayer(Layer.mock(Reference.Service, { list: () => Effect.succeed(references) }))),
-    )
+    }).pipe(Effect.provide(instructionsLayer(() => Effect.succeed(references))))
   })
 })

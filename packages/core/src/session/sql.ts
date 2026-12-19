@@ -77,6 +77,7 @@ export const SessionTable = sqliteTable(
     resume_attempts: integer().notNull().default(0),
     /** Work recorded for the Session that no drain has taken yet (see SessionDoorbell). */
     doorbell: integer({ mode: "boolean" }).notNull().default(false),
+    root_revision: integer().notNull().default(0),
   },
   (table) => [
     index("session_v2_project_idx").on(table.project_id),
