@@ -78,7 +78,7 @@ pub struct SessionReview {
     pub seeded_pane_width: std::cell::Cell<Option<u32>>,
     pub meta: SharedSlice<Arc<ReviewFileMeta>>,
     pub root_count: usize,
-    pub root_revision: u64,
+    pub root_revision: Option<u64>,
     pub root_directory: String,
     /// Per-reference load state of the session's last fetch, keyed by reference alias (Asa Q2).
     pub ref_states: HashMap<String, RefState>,
@@ -130,7 +130,7 @@ impl Default for SessionReview {
             mode: ChangeMode::Git, server_base: String::new(), payloads: DiffPayloads::Empty, diffs: DiffDocState::default(),
             diff_width: DiffWidthMode::Wide, deferred_pane_width: std::cell::Cell::new(None),
             seeded_pane_width: std::cell::Cell::new(None),
-            meta: SharedSlice::default(), root_count: 0, root_revision: 0, root_directory: String::new(), ref_states: HashMap::new(), main_root: None, root_sort: RootSort::MainFirst,
+            meta: SharedSlice::default(), root_count: 0, root_revision: None, root_directory: String::new(), ref_states: HashMap::new(), main_root: None, root_sort: RootSort::MainFirst,
             generation: 0, folders: HashMap::new(), listed: SharedSlice::default(),
             tree: TreeModel::new().key("review-tree"), active_path: None,
             highlighted_filter_path: None, load: Load::Loading { focus: None },
