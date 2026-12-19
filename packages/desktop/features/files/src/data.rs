@@ -799,7 +799,7 @@ pub fn build_workspace_tree(
     for root in roots {
         let id = root.root_id();
         if let Some(node) = tree.get_mut(&id) {
-            node.name = if root.base_name.is_empty() { root.display.clone() } else { root.base_name.clone() };
+            node.name = root.row_label();
         }
     }
     let main_id = roots.first().map(crate::references::FileRoot::root_id);

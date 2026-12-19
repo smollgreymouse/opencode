@@ -88,7 +88,7 @@ pub struct SessionFiles {
     /// The session's Files tree roots (main first, then reference roots), each namespace
     /// `@<display>/…` in `known_files`/`known_dirs`/`tree`.
     pub roots: Vec<references::FileRoot>,
-    pub roots_revision: u64,
+    pub roots_revision: Option<u64>,
     /// Root folder ordering in the Files tree (`main-first` default or `name`).
     pub root_sort: references::RootSort,
     pub tree: TreeModel<FileNode<bool>>,
@@ -183,7 +183,7 @@ impl Default for SessionFiles {
             expanded_dirs: BTreeSet::new(),
             listed_dirs: BTreeSet::new(),
             roots: Vec::new(),
-            roots_revision: 0,
+            roots_revision: None,
             root_sort: references::RootSort::default(),
             tree: TreeModel::new().key("files-tree"),
             recent: VecDeque::new(),
