@@ -169,7 +169,7 @@ pub fn ensure_session_summary(host: &mut dyn ReviewHost, session_id: &str) {
 fn ensure_session_with_scope(host: &mut dyn ReviewHost, session_id: &str, scope: ReviewFetchScope) {
     let directory = host.session_directory(session_id).unwrap_or_default().to_owned();
     let root_snapshot = host.session_root_snapshot(session_id).cloned();
-    let roots_revision = root_snapshot.as_ref().map(|list| list.revision).unwrap_or(0);
+    let roots_revision = root_snapshot.as_ref().map(|list| list.revision);
     let wrap = host.wrap_lines();
     let live_server = host.live_server().cloned();
     let server_base = live_server.as_ref().map_or("", |s| s.base.as_str());
@@ -210,7 +210,7 @@ fn ensure_session_with_scope(host: &mut dyn ReviewHost, session_id: &str, scope:
             let sr = touch_session(sessions, session_seq, session_id);
             let mut rebound = sr.bind_server(server_base);
             if sr.root_revision != roots_revision || sr.root_directory != directory {
-                if sr.root_revision != 0 || !sr.root_directory.is_empty() {
+                if sr.root_revision.is_some() || !sr.root_directory.is_empty() {
                     sr.clear_for_mode_switch();
                 }
                 sr.root_revision = roots_revision;
