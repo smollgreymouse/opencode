@@ -41,6 +41,16 @@ impl FileRoot {
     pub fn root_id(&self) -> String {
         format!("@{}", self.display)
     }
+
+    /// The root row's display name: its base name plus its selected worktree (`base · main`
+    /// or `base · worktree`).
+    pub fn row_label(&self) -> String {
+        let base = if self.base_name.is_empty() { self.display.as_str() } else { self.base_name.as_str() };
+        match self.worktree_name.as_deref().filter(|name| !name.is_empty()) {
+            Some(worktree) => format!("{base} · {worktree}"),
+            None => base.to_owned(),
+        }
+    }
 }
 
 /// A path resolved to the server-side `(directory, relative path)` it lives at.
@@ -134,20 +144,44 @@ pub(crate) fn sync_roots(host: &mut dyn FilesHost, sid: &str) -> bool {
     if computed.is_empty() {
         return false;
     }
-    let revision = host.session_root_snapshot(sid).map(|list| list.revision).unwrap_or(0);
-    let ws = host.files_mut().sessions.entry(sid.to_owned()).or_default();
-    ws.roots_revision = revision;
-    if ws.roots == computed {
-        return false;
-    }
-    let previous: Vec<String> = ws.roots.iter().map(FileRoot::root_id).collect();
-    for root in &computed {
-        let id = root.root_id();
-        if !previous.contains(&id) {
-            ws.expanded_dirs.insert(id);
+    let revision = host.session_root_snapshot(sid).map(|list| list.revision);
+    let (previous, stale) = {
+        let ws = host.files_mut().sessions.entry(sid.to_owned()).or_default();
+        ws.roots_revision = revision;
+        if ws.roots == computed {
+            return false;
+        }
+        let previous: Vec<String> = ws.roots.iter().map(FileRoot::root_id).collect();
+        let stale: Vec<String> = ws
+            .roots
+            .iter()
+            .filter(|old| {
+                !computed
+                    .iter()
+                    .any(|new| new.root_id() == old.root_id() && opencode_kit::path::same(&new.dir, &old.dir))
+            })
+            .map(FileRoot::root_id)
+            .collect();
+        for root in &computed {
+            let id = root.root_id();
+            if !previous.contains(&id) {
+                ws.expanded_dirs.insert(id);
+            }
+        }
+        ws.roots = computed;
+        (previous, stale)
+    };
+    if !stale.is_empty() {
+        host.files_mut().purge_roots(sid, &stale);
+        if let Some(ws) = host.files_mut().sessions.get_mut(sid) {
+            for root in &ws.roots {
+                let id = root.root_id();
+                if previous.contains(&id) && stale.contains(&id) {
+                    ws.expanded_dirs.insert(id);
+                }
+            }
         }
     }
-    ws.roots = computed;
     true
 }
 
