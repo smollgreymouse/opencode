@@ -9,6 +9,7 @@ import { FSUtil } from "@opencode/util/fs-util"
 import { AbsolutePath } from "../schema.js"
 import { Bus } from "../bus.js"
 import { Database } from "../database/database.js"
+import { Flag } from "../flag.js"
 import { Location } from "../location.js"
 import { Project } from "../project.js"
 import { Reference } from "../reference.js"
@@ -84,6 +85,7 @@ const layer = Layer.effect(
     const fs = yield* FSUtil.Service
     const bus = yield* Bus.Service
     const db = (yield* Database.Service).db
+    const flags = yield* Flag.Service
     const location = yield* Location.Service
     const projects = yield* Project.Service
     const references = yield* Reference.Service
@@ -300,6 +302,8 @@ const layer = Layer.effect(
       ),
       select: Effect.fn("SessionRoots.select")((input) =>
         Effect.gen(function* () {
+          if (!(yield* flags.enabled("worktree_roots")))
+            return yield* Effect.fail(new InvalidSwitchError({ message: "Session worktree roots are disabled" }))
           const session = yield* sessionOf(input.sessionID)
           const computed = yield* compute(session)
           const found = computed.roots.find((item) => item.info.rootID === input.rootID)
@@ -342,6 +346,7 @@ const layer = Layer.effect(
       ),
       resolveRoot: Effect.fn("SessionRoots.resolveRoot")((sessionID, selector) =>
         Effect.gen(function* () {
+          if (!(yield* flags.enabled("worktree_roots"))) return undefined
           const roots = yield* service.list(sessionID)
           const normalized = normalize(selector)
           return roots.roots.find(
@@ -370,6 +375,13 @@ const layer = Layer.effect(
       ),
       effectiveReferences: Effect.fn("SessionRoots.effectiveReferences")((sessionID) =>
         Effect.gen(function* () {
+          const list = yield* references.list()
+          if (!(yield* flags.enabled("worktree_roots")))
+            return list.map((reference) => ({
+              name: reference.name,
+              path: reference.path,
+              ...(reference.description === undefined ? {} : { description: reference.description }),
+            }))
           const session = yield* sessionOf(sessionID)
           const computed = yield* compute(session)
           const map = new Map(
@@ -377,7 +389,7 @@ const layer = Layer.effect(
               .filter((item) => item.info.kind === "reference")
               .map((item) => [normalize(item.info.configuredDirectory), item.info.directory]),
           )
-          return (yield* references.list()).map((reference) => ({
+          return list.map((reference) => ({
             name: reference.name,
             path: reference.source.type === "local" ? (map.get(normalize(reference.path)) ?? reference.path) : reference.path,
             ...(reference.description === undefined ? {} : { description: reference.description }),
@@ -392,5 +404,5 @@ const layer = Layer.effect(
 export const node = makeLocationNode({
   service: Service,
   layer,
-  deps: [FSUtil.node, Bus.node, Database.node, Location.node, Project.node, Reference.node, SessionStore.node, Worktree.node],
+  deps: [FSUtil.node, Bus.node, Database.node, Flag.node, Location.node, Project.node, Reference.node, SessionStore.node, Worktree.node],
 })
