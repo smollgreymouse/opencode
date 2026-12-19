@@ -49,6 +49,9 @@ fn worktree_label(root: &SessionRoot, directory: &str) -> String {
 
 impl App {
     pub(crate) fn session_root_snapshot(&self, sid: &str) -> Option<&SessionRootList> {
+        if !crate::session::meta::flags::any_server_flag(self, "worktree_roots") {
+            return None;
+        }
         let base = server_base(self)?;
         let state = self.kernel.slots.get(&ROOTS);
         let view = state.sessions.get(sid)?;
@@ -56,6 +59,9 @@ impl App {
     }
 
     pub(crate) fn ensure_session_roots(&mut self, sid: &str) {
+        if !crate::session::meta::flags::any_server_flag(self, "worktree_roots") {
+            return;
+        }
         let Some(server) = self.live_server_cloned() else { return };
         let base = server.base.trim_end_matches('/').to_owned();
         let key = (base.clone(), sid.to_owned());
@@ -115,6 +121,9 @@ impl App {
     }
 
     pub(crate) fn root_switch_view(&self, sid: &str, key: &str) -> Option<RootSwitchView> {
+        if !crate::session::meta::flags::any_server_flag(self, "worktree_roots") {
+            return None;
+        }
         let base = server_base(self)?;
         let state = self.kernel.slots.get(&ROOTS);
         let view = state.sessions.get(sid)?;
@@ -134,6 +143,9 @@ impl App {
     }
 
     pub(crate) fn open_root_switch_menu(&mut self, sid: &str, key: &str, anchor: &str, tx: &mut Tx) {
+        if !crate::session::meta::flags::any_server_flag(self, "worktree_roots") {
+            return;
+        }
         let Some(base) = server_base(self) else { return };
         let (root, worktrees) = {
             let state = self.kernel.slots.get(&ROOTS);
