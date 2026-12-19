@@ -47,11 +47,19 @@ export const registry = {
     "In the desktop and web app sidebar, select several sessions or tabs with shift-click and cmd/ctrl-click and act on them together: archive, delete, pin, mute, mark read, regenerate titles and close tabs.",
   side_threads:
     "Turn /btw into side threads: each question forks the session's current context into a thread you can follow up in, that can read, search and browse, blocks edit tools (shell follows the session's rules), can hand work to the main session, and stays listed under its session.",
+  worktree_roots:
+    "Select per-root worktree directories in the desktop Files and Review panels, keep root selections per session, and let the agent switch extra roots with the root_switch tool.",
 } as const satisfies Record<string, string>
 export type Key = keyof typeof registry
 
 /** Flags the server reports to clients at `GET /api/experimental/flag`, so they can adapt their UI. */
-export const ui: readonly Key[] = ["full_codemode", "mcp_apps", "sidebar_multi_select", "side_threads"]
+export const ui: readonly Key[] = [
+  "full_codemode",
+  "mcp_apps",
+  "sidebar_multi_select",
+  "side_threads",
+  "worktree_roots",
+]
 
 export const optInOnly: ReadonlySet<Key> = new Set(["todo", "model_speeds"])
 
