@@ -11,7 +11,7 @@ use std::time::Duration;
 use rustc_hash::FxHashSet;
 use serde::de::{self, Deserialize, DeserializeSeed, Deserializer, MapAccess, SeqAccess, Visitor};
 
-use super::{LocationInfo, LocationVcsInfo, ProjectMeta, VcsHeadInfo};
+use super::{LocationInfo, LocationVcsInfo, ManagedReference, ProjectMeta, VcsHeadInfo};
 use crate::json::lenient::{
     DataList, KeyStr, SeqItem, StrictIgnored, StrictLenientStr, StrictLenientString, StrictOptSeq,
     StrictStringItem, lenient_arms, strict_drain_map, strict_drain_seq, strict_map,
@@ -270,6 +270,56 @@ strict_map!('de, WireProjectIcon, WireProjectIcon::default(), |map| {
     Ok(WireProjectIcon(icon))
 });
 
+#[derive(Default)]
+struct WireManagedReference {
+    name: String,
+    path: String,
+    description: String,
+}
+
+strict_map!('de, WireManagedReference, WireManagedReference::default(), |map| {
+    let mut out = WireManagedReference::default();
+    while let Some(k) = map.next_key::<KeyStr<'de>>()? {
+        match &*k {
+            "name" => out.name = map.next_value::<StrictLenientString>()?.0.unwrap_or_default(),
+            "path" => out.path = map.next_value::<StrictLenientString>()?.0.unwrap_or_default(),
+            "description" => out.description = map.next_value::<StrictLenientString>()?.0.unwrap_or_default(),
+            _ => {
+                map.next_value::<StrictIgnored>()?;
+            }
+        }
+    }
+    Ok(out)
+});
+
+impl SeqItem for WireManagedReference {
+    type Out = ManagedReference;
+    fn into_out(self) -> Option<Self::Out> {
+        (!self.name.is_empty() && !self.path.is_empty()).then_some(ManagedReference {
+            name: self.name,
+            path: self.path,
+            description: self.description,
+        })
+    }
+}
+
+#[derive(Default)]
+struct WireExperimental {
+    references: Option<Vec<ManagedReference>>,
+}
+
+strict_map!('de, WireExperimental, WireExperimental::default(), |map| {
+    let mut references = None;
+    while let Some(k) = map.next_key::<KeyStr<'de>>()? {
+        if &*k == "references" {
+            references = map.next_value::<StrictOptSeq<WireManagedReference>>()?.0;
+        } else {
+            map.next_value::<StrictIgnored>()?;
+        }
+    }
+    Ok(WireExperimental { references })
+});
+
 struct WireProjectItem(Option<WireProject>);
 
 impl SeqItem for WireProjectItem {
@@ -287,6 +337,7 @@ strict_map!('de, WireProjectItem, WireProjectItem(None), |map| {
     let mut raw_name: Option<String> = None;
     let mut start = String::new();
     let mut raw_sandboxes: Option<Vec<String>> = None;
+    let mut references: Vec<ManagedReference> = Vec::new();
     let mut time = WireProjectTime::default();
     let mut icon = ProjectIcon::default();
 
@@ -299,6 +350,7 @@ strict_map!('de, WireProjectItem, WireProjectItem(None), |map| {
             "name" => raw_name = map.next_value::<StrictLenientString>()?.0,
             "commands" => start = map.next_value::<WireCommands>()?.start,
             "sandboxes" => raw_sandboxes = map.next_value::<StrictOptSeq<StrictStringItem>>()?.0,
+            "experimental" => references = map.next_value::<WireExperimental>()?.references.unwrap_or_default(),
             "time" => time = map.next_value::<WireProjectTime>()?,
             "icon" => icon = map.next_value::<WireProjectIcon>()?.0,
             _ => {
@@ -314,7 +366,7 @@ strict_map!('de, WireProjectItem, WireProjectItem(None), |map| {
     let has_vcs = vcs.as_deref().is_some_and(|v| !v.is_empty());
     let is_git = vcs.as_deref() == Some("git");
     let trimmed_name = raw_name.as_deref().map_or("", str::trim);
-    let meta = ProjectMeta { name: trimmed_name.to_owned(), start };
+    let meta = ProjectMeta { name: trimmed_name.to_owned(), start, references };
     let fallback = Some(crate::path::basename(&dir)).filter(|n| !n.is_empty()).unwrap_or(&dir);
     let name = if trimmed_name.is_empty() { fallback } else { trimmed_name }.to_owned();
 

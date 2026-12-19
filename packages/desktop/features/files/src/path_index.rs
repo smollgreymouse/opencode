@@ -134,6 +134,7 @@ impl SharedDir {
 
     pub(crate) fn root_listed(&self) -> bool {
         self.listed_dirs.contains("")
+            || self.listed_dirs.iter().any(|d| d.starts_with('@') && !d[1..].contains('/'))
     }
 
     fn reindex(&mut self, waker: Option<&Waker>) {
@@ -277,6 +278,7 @@ impl FilesPane {
             ws.known_files = PackedPaths::empty_arc();
             ws.known_dirs = empty_path_set();
             ws.listed_dirs.clear();
+            ws.roots.clear();
             if clear_expanded {
                 ws.expanded_dirs.clear();
             }

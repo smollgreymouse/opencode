@@ -284,6 +284,7 @@ pub fn workspace_tree_view_with_pick<H: FilesHost + 'static>(
                 let glyph = (!is_dir).then(|| tree_icons::file(&node.name));
                 let expanded = if is_dir { Some(tr.expanded.unwrap_or(false)) } else { None };
                 let (pos, size) = sibling_pos.get(i).copied().unwrap_or((1, 1));
+                let strong = is_dir && tr.depth == 0 && tr.id.starts_with('@');
                 let mut r = chrome::tree_row_in(
                     &pal,
                     &node.name,
@@ -292,7 +293,7 @@ pub fn workspace_tree_view_with_pick<H: FilesHost + 'static>(
                     glyph,
                     active,
                     chrome::PIERRE,
-                    false,
+                    strong,
                 )
                 .position_in_set(pos, size);
                 if !is_dir && let Some(attach) = &pick {

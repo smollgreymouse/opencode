@@ -4,11 +4,9 @@
 use opencode_i18n::t;
 use opencode_kit::client::{PluginEndpoint, Server};
 use opencode_kit::integration::location_query;
-use opencode_kit::model::{ConsoleMcp, EnvSecretScope, EnvSecretSummary, PluginInfo, Project, SkillInfo, console_mcps, parse_project, plugin_labels};
-use opencode_kit::path::{same as same_path, trim as trim_path};
+use opencode_kit::model::{ConsoleMcp, EnvSecretScope, EnvSecretSummary, PluginInfo, Project, SkillInfo, console_mcps, plugin_labels};
 use opencode_kit::servers::ServerKey;
 use opencode_kit::wire_error::{WireError, WireKind};
-use opencode_search::query::percent_encode;
 use rune::Tx;
 use serde_json::{Value, json};
 
@@ -18,6 +16,11 @@ use crate::pages::plugin_update;
 use crate::pages::project::Field as ProjectField;
 use crate::pages::project_extensions::{Lsp, SkillPairs, configured_lsps_entries};
 use crate::pages::roles::{Snapshot as AgentModelsSnapshot, parse_global_agent_models_bytes};
+
+mod loaders;
+use loaders::{is_default_dir, load_console_sources, load_plugins, load_skills};
+mod project_patch;
+use project_patch::patch_project;
 use crate::pages::secrets;
 use crate::pages::servers::{parse_global_shell_bytes, parse_shells_bytes};
 use crate::pages::worktrees::{self, Inspection, Skip, Target};
@@ -65,6 +68,10 @@ pub enum SettingsRequest {
         default_dir: Option<String>,
     },
     CheckProjectLocation {
+        server: ServerKey,
+        dir: String,
+    },
+    LoadProjectReferences {
         server: ServerKey,
         dir: String,
     },
@@ -230,11 +237,17 @@ pub enum SettingsReply {
         /// `Some(true)` only on server-reported `LocationNotFoundError`; `None` leaves prior state intact.
         missing: Option<bool>,
     },
+    ProjectReferencesLoaded {
+        server: ServerKey,
+        dir: String,
+        result: Result<Vec<opencode_kit::references::ReferenceInfo>, String>,
+    },
     ProjectPatched {
         server: ServerKey,
         id: String,
         field: ProjectField,
         updated: Option<Project>,
+        error: Option<String>,
     },
     ProjectRenamed {
         result: Result<Option<Project>, WireError>,
@@ -314,43 +327,12 @@ fn format_wire_error(err: &WireError) -> String {
     }
 }
 
-fn ep_ok<T>(res: Result<PluginEndpoint<T>, WireError>) -> Result<Option<T>, ()> {
+pub(super) fn ep_ok<T>(res: Result<PluginEndpoint<T>, WireError>) -> Result<Option<T>, ()> {
     res.map(PluginEndpoint::into_option).map_err(|_| ())
 }
 
 fn account_write(server: ServerKey, result: Result<(), String>, title: String, description: String) -> SettingsReply {
     SettingsReply::AccountWriteSettled { server, title, description, result }
-}
-
-async fn load_plugins(srv: &Server, dir: Option<&str>) -> Result<Vec<PluginInfo>, ()> {
-    ep_ok(srv.list_plugins(dir).await).map(Option::unwrap_or_default)
-}
-
-async fn load_skills(srv: &Server, dir: Option<&str>) -> Option<Vec<SkillInfo>> {
-    srv.list_skills(dir).await.ok().map(|ep| ep.into_option().unwrap_or_default())
-}
-
-async fn patch_project(srv: &Server, id: &str, body: Value) -> Result<Option<Project>, WireError> {
-    let path = format!("/api/project/{}", percent_encode(id));
-    srv.write("PATCH", &path, Some(body)).await.map(|v| {
-        opencode_kit::project::with_project_scope(srv.project_scope(), || {
-            parse_project(v.get("data").unwrap_or(&v))
-        })
-    })
-}
-
-fn is_default_dir(dir: &str, default_dir: Option<&str>) -> bool {
-    let dir = trim_path(dir);
-    dir.is_empty() || default_dir.is_some_and(|d| !d.is_empty() && same_path(dir, trim_path(d)))
-}
-
-async fn load_console_sources(srv: &Server, active_dir: Option<&str>, default_dir: Option<&str>) -> Result<Vec<ConsoleMcp>, ()> {
-    let Some(entries) = ep_ok(srv.config_entries(None).await)? else { return Ok(Vec::new()) };
-    let active = match active_dir.filter(|d| !is_default_dir(d, default_dir)) {
-        Some(dir) => ep_ok(srv.config_entries(Some(dir)).await)?,
-        None => None,
-    };
-    Ok(console_mcps(&entries, active.as_deref()))
 }
 
 /// Executes a [`SettingsRequest`] off the UI thread against `srv`.
@@ -419,10 +401,16 @@ pub async fn execute_request(srv: &Server, request: SettingsRequest) -> Settings
             };
             SettingsReply::ProjectLocationChecked { server, dir, missing }
         }
-        SettingsRequest::PatchProject { server, id, field, body } => {
-            let updated = patch_project(srv, &id, body).await.ok().flatten();
-            SettingsReply::ProjectPatched { server, id, field, updated }
+        SettingsRequest::LoadProjectReferences { server, dir } => {
+            let result = opencode_kit::references::list(srv, &dir)
+                .await
+                .map_err(|error| format_wire_error(&error));
+            SettingsReply::ProjectReferencesLoaded { server, dir, result }
         }
+        SettingsRequest::PatchProject { server, id, field, body } => match patch_project(srv, &id, body).await {
+            Ok(updated) => SettingsReply::ProjectPatched { server, id, field, updated, error: None },
+            Err(error) => SettingsReply::ProjectPatched { server, id, field, updated: None, error: Some(format_wire_error(&error)) },
+        },
         SettingsRequest::RenameProject { server: _, id, name } => {
             SettingsReply::ProjectRenamed { result: patch_project(srv, &id, json!({ "name": name })).await }
         }
@@ -650,16 +638,30 @@ pub fn apply_reply(host: &mut dyn SettingsHost, reply: SettingsReply, tx: &mut T
                 host.settings_pages_mut().project.missing = missing;
             }
         }
-        SettingsReply::ProjectPatched { server, id, field, updated } => {
+        SettingsReply::ProjectReferencesLoaded { server, dir, result } => {
+            tx.instant();
+            crate::pages::project::roots::apply_references(host, &server, &dir, result);
+        }
+        SettingsReply::ProjectPatched { server, id, field, updated, error } => {
             tx.instant();
             match updated {
-                Some(project) => host.apply_project(project),
-                None => {
-                    let st = &host.settings_pages().project;
-                    if st.server.as_ref() == Some(&server) && st.project_id == id && !st.failed.contains(&field) {
-                        host.settings_pages_mut().project.failed.push(field);
+                Some(project) => {
+                    host.apply_project(project);
+                    if field == ProjectField::Roots {
+                        crate::pages::project::roots::apply_saved(host, &id);
                     }
-                    host.toast_say(t!("common.requestFailed").into(), t!("rune.settings.project.saveFailed").into());
+                }
+                None => {
+                    if field == ProjectField::Roots {
+                        let message = error.unwrap_or_else(|| t!("rune.settings.project.saveFailed").to_owned());
+                        crate::pages::project::roots::apply_failed(host, &id, message);
+                    } else {
+                        let st = &host.settings_pages().project;
+                        if st.server.as_ref() == Some(&server) && st.project_id == id && !st.failed.contains(&field) {
+                            host.settings_pages_mut().project.failed.push(field);
+                        }
+                        host.toast_say(t!("common.requestFailed").into(), t!("rune.settings.project.saveFailed").into());
+                    }
                 }
             }
         }

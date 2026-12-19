@@ -15,7 +15,7 @@ use serde_json::Value;
 use crate::focus::{Anchor, focus_change};
 use crate::folders;
 use crate::{
-    CachedReview, ChangeMode, DiffFetch, DiffWidthEffect, DiffWidthEvent, FetchedFileText, Load,
+    CachedReview, ChangeMode, DiffFetch, DiffWidthEffect, DiffWidthEvent, Load,
     Refresh, RefreshEffect, RefreshEvent, ReviewCacheKey, ReviewHost, ReviewJob, ReviewPane,
     ReviewReply, SessionReview,
 };

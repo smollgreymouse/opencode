@@ -2,11 +2,12 @@
 //! the rail's Back to projects over General, Worktrees and Extensions. General reads the
 //! project's avatar and name over its menu, then Project name (saved when the field loses
 //! focus), Icon (an image chosen or dropped, or the custom one taken off), Color (while no image
-//! is set), Auto-accept permissions (the default, On or Off for this project) and the Worktree
-//! startup script; a save that fails says so under its field with Retry.
+//! is set), Auto-accept permissions (the default, On or Off for this project), Roots and the
+//! Worktree startup script; a save that fails says so under its field with Retry.
 
 mod avatar;
 mod menu;
+pub(crate) mod roots;
 
 use opencode_i18n::t;
 use opencode_kit::model::{Project, project_meta};
@@ -38,7 +39,11 @@ impl Tab {
     pub const ALL: [Tab; 3] = [Tab::General, Tab::Worktrees, Tab::Extensions];
 
     pub fn id(self) -> &'static str {
-        match self { Tab::General => "project-general", Tab::Worktrees => "project-workspaces", Tab::Extensions => "project-extensions" }
+        match self {
+            Tab::General => "project-general",
+            Tab::Worktrees => "project-workspaces",
+            Tab::Extensions => "project-extensions",
+        }
     }
     pub fn label(self) -> &'static str {
         match self {
@@ -48,7 +53,11 @@ impl Tab {
         }
     }
     pub fn icon(self) -> &'static Icon {
-        match self { Tab::General => &ic::FOLDER, Tab::Worktrees => &ic::OUTLINE_WORKTREE, Tab::Extensions => &ic::EXTENSIONS }
+        match self {
+            Tab::General => &ic::FOLDER,
+            Tab::Worktrees => &ic::OUTLINE_WORKTREE,
+            Tab::Extensions => &ic::EXTENSIONS,
+        }
     }
 }
 
@@ -58,6 +67,7 @@ pub enum Field {
     Name,
     Icon,
     Startup,
+    Roots,
 }
 
 /// What the page holds for the project it shows.
@@ -85,6 +95,7 @@ pub struct State {
     /// (`workspaces/location.tsx:63-77`, works on both local and remote servers).
     pub missing: bool,
     pub extensions: super::project_extensions::State,
+    pub roots: roots::State,
 }
 
 /// The project `dir` names.
@@ -134,13 +145,13 @@ pub fn load(s: &mut dyn SettingsHost, dir: &str, tab: Tab) {
         });
     }
     match tab {
+        Tab::General => roots::load(s, dir),
         Tab::Worktrees => {
             if let Some(id) = project(s, dir).map(|p| p.id.clone()) {
                 s.list_worktrees(&id);
             }
         }
         Tab::Extensions => super::project_extensions::load(s, dir),
-        Tab::General => {}
     }
 }
 
@@ -213,6 +224,7 @@ struct ProjectPageSlots {
     icon_btn: El,
     color_picker: Option<El>,
     auto_accept: El,
+    roots: El,
     startup: El,
 }
 
@@ -232,6 +244,7 @@ fn build_project_page(s: &dyn SettingsHost, p: &Pal, x: &Project, slots: Project
         rows.push(("settings-project-color", setting(p, "settings-project-color", t!("dialog.project.edit.color"), t!("project.settings.color.description"), colors)));
     }
     rows.push(("settings-project-auto-accept-permissions", setting(p, "settings-project-auto-accept-permissions", t!("command.permissions.autoaccept.enable"), t!("project.settings.autoAccept.description"), slots.auto_accept)));
+    rows.push(("settings-project-roots", slots.roots));
     rows.push(("settings-project-startup", slots.startup));
     let card = list(p, "settings-project-list", super::rows(s, p, 20.0, rows));
     let body = col().w_full().gap(16.0).children(s.settings_pages().project.missing.then(|| folder_missing(p, &x.directory))).child(card);
@@ -280,6 +293,7 @@ fn general<H: SettingsHost + PopupHost + 'static>(s: &H, p: &Pal, x: &Project) -
             icon_btn: avatar::icon_button(s, p, x),
             color_picker: x.icon.override_url.is_empty().then(|| avatar::colors::<H>(p, x)),
             auto_accept: auto_accept(s, p, x),
+            roots: roots::section(s, p),
             startup: startup(s, p),
         },
     )
@@ -533,11 +547,12 @@ fn save(s: &mut dyn SettingsHost, field: Field, _tx: &mut Tx) {
         }
         Field::Startup => json!({ "commands": { "start": st.startup.text } }),
         Field::Icon => avatar::icon_patch(&x.icon.color, &x.icon.override_url),
+        Field::Roots => return,
     };
     patch(s, server, &x.id, field, body);
 }
 
-fn patch(s: &mut dyn SettingsHost, server: ServerKey, id: &str, field: Field, body: Value) {
+pub(super) fn patch(s: &mut dyn SettingsHost, server: ServerKey, id: &str, field: Field, body: Value) {
     let clear_failed = {
         let st = &s.settings_pages().project;
         st.server.as_ref() == Some(&server) && st.project_id == id && st.failed.contains(&field)
