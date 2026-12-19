@@ -37,9 +37,9 @@ pub fn poll_files(host: &mut dyn FilesHost, tx: &mut Tx) -> bool {
     let mut changed = false;
     if let Some(sid) = host.active_session_id().map(str::to_owned) {
         host.ensure_session_roots(&sid);
-        let revision = host.session_root_snapshot(&sid).map(|list| list.revision).unwrap_or(0);
-        let previous = host.files().sessions.get(&sid).map(|ws| ws.roots_revision).unwrap_or(0);
-        if revision != 0 && revision != previous {
+        let revision = host.session_root_snapshot(&sid).map(|list| list.revision);
+        let previous = host.files().sessions.get(&sid).and_then(|ws| ws.roots_revision);
+        if revision.is_some() && revision != previous {
             let _ = host.files_mut().clear_session_binding(&sid, false);
             ops::ensure_workspace_files(host, &sid);
             tx.instant();

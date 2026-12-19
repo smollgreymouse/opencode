@@ -58,7 +58,7 @@ pub fn apply_reply(host: &mut dyn ReviewHost, reply: ReviewReply, tx: &mut Tx) {
 pub fn poll(host: &mut dyn ReviewHost, tx: &mut Tx) -> bool {
     if let Some(sid) = host.active_session_id().map(str::to_owned) {
         host.ensure_session_roots(&sid);
-        let roots_revision = host.session_root_snapshot(&sid).map(|list| list.revision).unwrap_or(0);
+        let roots_revision = host.session_root_snapshot(&sid).map(|list| list.revision);
         let directory = host.session_directory(&sid).unwrap_or_default().to_owned();
         let stale = host.review().sessions.get(&sid).is_some_and(|sr| {
             sr.root_revision != roots_revision || sr.root_directory != directory
