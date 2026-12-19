@@ -2,6 +2,7 @@ import { $ } from "bun"
 import { expect } from "bun:test"
 import fs from "fs/promises"
 import path from "path"
+import { App } from "@opencode/core/app"
 import { Database } from "@opencode/core/database/database"
 import { Environment } from "@opencode/core/environment/index"
 import { Location } from "@opencode/core/location"
@@ -172,6 +173,8 @@ const worktreeIt = testEffect(
           ),
         ),
     }),
+    undefined,
+    [App.node.replace(App.configured({ channel: "dev" }))],
   ),
 )
 
@@ -290,7 +293,7 @@ worktreeIt.live("creates, lists, and removes worktrees for the plugin's project"
   }),
 )
 
-it.effect("adapts the worktree session_move hint to execute, direct tools, or neither", () =>
+worktreeIt.effect("adapts the worktree session_move hint to execute, direct tools, or neither", () =>
   Effect.gen(function* () {
     const plugins = yield* Plugin.Service
     const hooks = yield* PluginHooks.Service

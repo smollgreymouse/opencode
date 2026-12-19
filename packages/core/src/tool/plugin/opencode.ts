@@ -11,6 +11,7 @@ import { Effect, Schema } from "effect"
 import { toolFailure } from "../runtime.js"
 import { Environment } from "../../environment/index.js"
 import { FileAccess } from "../../file-access.js"
+import { Flag } from "../../flag.js"
 import { Git } from "../../git.js"
 import { Permission } from "../../permission.js"
 import { Worktree } from "../../worktree.js"
@@ -130,9 +131,11 @@ export const Plugin = {
       isGit: true,
       history: [],
     })
+    const worktreeRoots = yield* Flag.enabled("worktree_roots")
     const requireRoot = (sessionID: Session.ID, selector: string | undefined) =>
       Effect.gen(function* () {
         if (selector === undefined || selector.trim() === "") return fallbackRoot()
+        if (!worktreeRoots) return yield* new ToolFailure({ message: "Worktree root switching is disabled" })
         const found = yield* ctx.roots.resolveRoot(sessionID, selector.trim()).pipe(
           Effect.mapError((message) => new ToolFailure({ message })),
         )
@@ -146,9 +149,13 @@ export const Plugin = {
         if (!environment.local) return
         const text =
           "execute" in event.tools
-            ? "When you create a worktree for the main root and intend to work in it, use `execute` to call `tools.opencode.session.move`. When you create a worktree for an extra root, call `tools.opencode.root_switch` for that root. The main root switches with session.move; extra roots switch only their own selected folder."
+            ? worktreeRoots
+              ? "When you create a worktree for the main root and intend to work in it, use `execute` to call `tools.opencode.session.move`. When you create a worktree for an extra root, call `tools.opencode.root_switch` for that root. The main root switches with session.move; extra roots switch only their own selected folder."
+              : "When you create a worktree outside the current working directory and intend to use it as your primary working directory, consider using `execute` to call `tools.opencode.session.move` and make the worktree the session's working directory."
             : "opencode_session_move" in event.tools
-              ? "When you create a worktree for the main root and intend to work in it, call `opencode_session_move`. For an extra root, call `opencode_root_switch` with that root and the created directory."
+              ? worktreeRoots
+                ? "When you create a worktree for the main root and intend to work in it, call `opencode_session_move`. For an extra root, call `opencode_root_switch` with that root and the created directory."
+                : "When you create a worktree outside the current working directory and intend to use it as your primary working directory, consider calling `opencode_session_move` to make the worktree the session's working directory."
               : undefined
         if (text) event.system.push(SystemPart.make(text))
       })
@@ -308,33 +315,35 @@ export const Plugin = {
                 }
               }).pipe(Effect.mapError(toolFailure(`Unable to remove worktree ${input.directory}`))),
           })
-          draft.add({
-            name: "root_switch",
-            description:
-              "Select the worktree directory for an extra root. The main root switches with opencode.session.move instead.",
-            input: RootSwitchInput,
-            output: Schema.Struct({ rootID: Schema.String, directory: Schema.String }),
-            options: { namespace: "opencode", codemode: { pinned: true } },
-            execute: (input, context) =>
-              Effect.gen(function* () {
-                const root = yield* requireRoot(context.sessionID, input.root)
-                if (root.kind === "main")
-                  return yield* new ToolFailure({ message: "Use opencode.session.move to switch the main root." })
-                const list = yield* ctx.roots
-                  .select({ sessionID: context.sessionID, rootID: root.rootID, directory: input.directory })
-                  .pipe(Effect.mapError((message) => new ToolFailure({ message })))
-                const selected = list.roots.find((item: { rootID: string }) => item.rootID === root.rootID)
-                return {
-                  output: { rootID: root.rootID, directory: selected?.directory ?? input.directory },
-                  content: `Selected ${selected?.display ?? root.display} at ${selected?.directory ?? input.directory} from the next model context.`,
-                }
-              }).pipe(
-                Effect.mapError(
-                  (error) =>
-                    error instanceof ToolFailure ? error : new ToolFailure({ message: `Unable to switch root ${input.root}`, error }),
+          if (worktreeRoots) {
+            draft.add({
+              name: "root_switch",
+              description:
+                "Select the worktree directory for an extra root. The main root switches with opencode.session.move instead.",
+              input: RootSwitchInput,
+              output: Schema.Struct({ rootID: Schema.String, directory: Schema.String }),
+              options: { namespace: "opencode", codemode: { pinned: true } },
+              execute: (input, context) =>
+                Effect.gen(function* () {
+                  const root = yield* requireRoot(context.sessionID, input.root)
+                  if (root.kind === "main")
+                    return yield* new ToolFailure({ message: "Use opencode.session.move to switch the main root." })
+                  const list = yield* ctx.roots
+                    .select({ sessionID: context.sessionID, rootID: root.rootID, directory: input.directory })
+                    .pipe(Effect.mapError((message) => new ToolFailure({ message })))
+                  const selected = list.roots.find((item: { rootID: string }) => item.rootID === root.rootID)
+                  return {
+                    output: { rootID: root.rootID, directory: selected?.directory ?? input.directory },
+                    content: `Selected ${selected?.display ?? root.display} at ${selected?.directory ?? input.directory} from the next model context.`,
+                  }
+                }).pipe(
+                  Effect.mapError(
+                    (error) =>
+                      error instanceof ToolFailure ? error : new ToolFailure({ message: `Unable to switch root ${input.root}`, error }),
+                  ),
                 ),
-              ),
-          })
+            })
+          }
         }
         draft.add({
           name: "models",
