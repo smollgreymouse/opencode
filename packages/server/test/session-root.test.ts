@@ -8,11 +8,17 @@ import { it } from "../../core/test/lib/effect"
 import { makeRequest } from "./fixture/interactions"
 import { serveRoutes } from "./fixture/routes"
 
-const server = () =>
+const server = (configDirectory: string) =>
   serveRoutes(
     {
+      app: { version: "test", channel: "latest" },
       database: { path: ":memory:" },
-      config: { project: true, claude: false },
+      config: {
+        directory: configDirectory,
+        project: true,
+        claude: false,
+        content: JSON.stringify({ experimental: { worktree_roots: true } }),
+      },
       fs: { filewatcher: false },
       models: { fetch: false },
     },
@@ -48,14 +54,15 @@ const waitForRoots = (request: ReturnType<typeof makeRequest>, sessionID: string
 
 it.live("lists session roots and switches an extra root's worktree with mirrored children", () =>
   Effect.gen(function* () {
-    const api = yield* server()
-    const request = makeRequest(api.handler)
     const tmp = yield* tmpdirScoped()
+    const configDir = path.join(tmp.path, "config")
+    const api = yield* server(configDir)
+    const request = makeRequest(api.handler)
     const projectDir = path.join(tmp.path, "project")
     const docsRepo = path.join(tmp.path, "docs-repo")
     const docsLinked = path.join(tmp.path, "docs-linked")
     yield* Effect.promise(async () => {
-      await Bun.$`mkdir -p ${projectDir} ${docsRepo}`
+      await Bun.$`mkdir -p ${projectDir} ${docsRepo} ${configDir}`
       await initRepo(projectDir)
       await initRepo(docsRepo)
       await Bun.write(path.join(projectDir, "opencode.json"), JSON.stringify({ references: { shared: docsRepo } }))
@@ -78,7 +85,9 @@ it.live("lists session roots and switches an extra root's worktree with mirrored
     const initial = yield* waitForRoots(
       request,
       parent.id,
-      (body) => body.data.roots.length === 2 && body.data.roots.some((root) => root.kind === "reference"),
+      (body) =>
+        body.data.roots.length === 2 &&
+        body.data.roots.some((root) => root.kind === "reference" && root.aliases.includes("shared")),
     )
     expect(initial.data.revision).toBe(1)
     const main = initial.data.roots.find((root) => root.kind === "main")!
