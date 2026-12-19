@@ -215,7 +215,7 @@ function sidebar(env, view, props, tree, path, side) {
         tree.SetRootSort(rootSort);
     }
     const rootIds = tree.RootIds ? tree.RootIds() : [];
-    const rootsMode = viewPrefs.rootsMode || "expand";
+    const rootsMode = tree.RootsMode ? tree.RootsMode() : (viewPrefs.rootsMode || "expand");
     const header = view.Memo(
         "files-sidebar-header-slot",
         `${props.directory}:${path || ""}:${side}:${look}:${rootIds.length}:${rootsMode}:${rootSort}`,
