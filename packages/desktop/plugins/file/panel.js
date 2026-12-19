@@ -182,9 +182,9 @@ function resolveKinds(env, sid, directory) {
     };
 }
 
-// The folder's name (`title()`): the last part of the session's folder.
-function title(env, directory) {
-    let name = basename(directory);
+// The folder's name (`title()`): the main root's name, else the last part of the session's folder.
+function title(env, directory, mainLabel) {
+    let name = mainLabel || basename(directory);
     if (name === "") {
         name = env.I18n.T("rune.files.workspace");
     }
@@ -215,12 +215,13 @@ function sidebar(env, view, props, tree, path, side) {
         tree.SetRootSort(rootSort);
     }
     const rootIds = tree.RootIds ? tree.RootIds() : [];
-    const rootsMode = viewPrefs.rootsMode || "expand";
+    const mainLabel = tree.MainLabel ? tree.MainLabel() : "";
+    const rootsMode = tree.RootsMode ? tree.RootsMode() : (viewPrefs.rootsMode || "expand");
     const header = view.Memo(
         "files-sidebar-header-slot",
-        `${props.directory}:${path || ""}:${side}:${look}:${rootIds.length}:${rootsMode}:${rootSort}`,
+        `${props.directory}:${mainLabel}:${path || ""}:${side}:${look}:${rootIds.length}:${rootsMode}:${rootSort}`,
         () => {
-            const items = [title(env, props.directory), ui.spacer()];
+            const items = [title(env, props.directory, mainLabel), ui.spacer()];
             if (path) {
                 items.push(ui.openInButton({ key: "files-open-in", path }));
             }
@@ -357,12 +358,14 @@ panel.wide = function (env, view, props) {
     const opened = bar.opened || launcher;
     const atEnd = bar.side === "end";
     const main = [];
+    const tree = env.Workspace.OpenTree(props.directory);
+    const mainLabel = tree.MainLabel ? tree.MainLabel() : "";
     // `session-review-v2-toolbar` while the sidebar is shut: the name and Open in, 54 in past the
     // toggle, which is at its end with the sidebar on the end edge (`8px 54px`).
     if (!opened) {
         const look = `${env.I18n.Locale().id}:${String(view.dark)}`;
         main.push(
-            view.Memo("files-shut-toolbar-slot", `${props.directory}:${path || ""}:${bar.side}:${look}`, () =>
+            view.Memo("files-shut-toolbar-slot", `${props.directory}:${mainLabel}:${path || ""}:${bar.side}:${look}`, () =>
                 ui.col({ w: "full" }, [
                     ui.row(
                         {
@@ -374,7 +377,7 @@ panel.wide = function (env, view, props) {
                             gap: 8,
                             align: "center",
                         },
-                        [title(env, props.directory), ui.spacer(), ui.openInButton({ key: "files-open-in", path })]
+                        [title(env, props.directory, mainLabel), ui.spacer(), ui.openInButton({ key: "files-open-in", path })]
                     ),
                     ui.col({ w: "full", h: 1, fill: "border-base" }, []),
                 ])
@@ -388,7 +391,7 @@ panel.wide = function (env, view, props) {
     }
     const maxW = Math.min(480, Math.max(200, props.width * 0.6));
     return ui.panelSidebar({ id: "files", maxWidth: maxW, locked: launcher }, [
-        opened ? sidebar(env, view, props, env.Workspace.OpenTree(props.directory), path, bar.side) : ui.col({}, []),
+        opened ? sidebar(env, view, props, tree, path, bar.side) : ui.col({}, []),
         ui.col({ key: "files-main", w: "full", h: "full" }, main),
     ]);
 };

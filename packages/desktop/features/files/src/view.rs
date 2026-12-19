@@ -329,7 +329,6 @@ pub fn workspace_tree_view_with_pick<H: FilesHost + 'static>(
                             .gap(4.0)
                             .align(rune::Align::Center)
                             .ml(6.0)
-                            .child(text(view.detail).font(UI_SMALL).color(pal.faint).truncate())
                             .child(switch),
                     ));
                 }

@@ -331,6 +331,77 @@ impl FilesPane {
         had_pdfs
     }
 
+    /// Removes a session's stale root namespaces from the shared/known catalogs after its roots
+    /// changed (for example the snapshot replaced a fallback main display, or a root moved).
+    pub(crate) fn purge_roots(&mut self, sid: &str, root_ids: &[String]) {
+        if root_ids.is_empty() {
+            return;
+        }
+        let stale_files = |path: &str| {
+            !root_ids
+                .iter()
+                .any(|id| path == id || path.strip_prefix(id).is_some_and(|rest| rest.starts_with('/')))
+        };
+        let waker = self.waker.clone();
+        let shared = self.sessions.get(sid).and_then(|ws| ws.dir_binding.shared_rc());
+        if let Some(rc) = shared {
+            let (siblings, changed) = mutate_shared_sets(self, &rc, |d| {
+                let mut changed = false;
+                if let Some(next) = d.known_files.merge_sorted(stale_files, std::iter::empty::<&str>()) {
+                    d.known_files = if next.is_empty() {
+                        PackedPaths::empty_arc()
+                    } else {
+                        Arc::new(next)
+                    };
+                    changed = true;
+                }
+                let dirs = Arc::make_mut(&mut d.known_dirs);
+                for id in root_ids {
+                    changed |= opencode_search::path_index::remove_dir_subtree(dirs, id);
+                    changed |= opencode_search::path_index::remove_dir_subtree(&mut d.listed_dirs, id);
+                }
+                if changed {
+                    d.reindex(waker.as_ref());
+                }
+                changed
+            });
+            for sibling in siblings {
+                if let Some(ws) = self.sessions.get_mut(&sibling) {
+                    for id in root_ids {
+                        opencode_search::path_index::remove_dir_subtree(&mut ws.expanded_dirs, id);
+                        opencode_search::path_index::remove_dir_subtree(&mut ws.listed_dirs, id);
+                    }
+                    ws.clear_filtered_cache();
+                    if sibling == sid && changed {
+                        ws.docs_rev = ws.docs_rev.wrapping_add(1);
+                    }
+                }
+            }
+            return;
+        }
+        let Some(ws) = self.sessions.get_mut(sid) else { return };
+        let mut changed = false;
+        if let Some(next) = ws.known_files.merge_sorted(stale_files, std::iter::empty::<&str>()) {
+            ws.known_files = if next.is_empty() {
+                PackedPaths::empty_arc()
+            } else {
+                Arc::new(next)
+            };
+            changed = true;
+        }
+        let dirs = Arc::make_mut(&mut ws.known_dirs);
+        for id in root_ids {
+            changed |= opencode_search::path_index::remove_dir_subtree(dirs, id);
+            changed |= opencode_search::path_index::remove_dir_subtree(&mut ws.listed_dirs, id);
+            opencode_search::path_index::remove_dir_subtree(&mut ws.expanded_dirs, id);
+        }
+        ws.clear_filtered_cache();
+        if changed {
+            ws.reindex(waker.as_ref());
+            ws.docs_rev = ws.docs_rev.wrapping_add(1);
+        }
+    }
+
     /// Discards unbound catalog sets, orphaned reads, and pre-loaded evictable docs before a
     /// session's first live bind while preserving pre-open UI intent (`tab_opened`, `md`
     /// source mode, `pending_jump`, `link_opens`, `expanded_dirs`), `Loading` placeholders,

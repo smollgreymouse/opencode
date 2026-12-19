@@ -261,6 +261,55 @@ pub(super) fn make_model(ctx: &mut HostCtx<'_>, kind: TreeKind, root: Option<&st
         Ok(ctx.new_array_from(&items))
     });
 
+    // The Workspace tree's main-root base name, for the panel project title.
+    let k_label = kind.clone();
+    method(ctx, obj, "MainLabel", move |ctx, _| {
+        let label = match &k_label {
+            TreeKind::Workspace { sid } => with_app("FileTreeModel.MainLabel", |app| {
+                cx::read(Dep::FilesTree(sid.clone()));
+                let ws = app.kernel.slots.get(&crate::files::FILES).sessions.get(sid);
+                Ok(ws
+                    .and_then(|w| w.roots.iter().find(|root| root.alias.is_none()).or_else(|| w.roots.first()))
+                    .map(|root| if root.base_name.is_empty() { root.display.clone() } else { root.base_name.clone() })
+                    .unwrap_or_default())
+            })?,
+            TreeKind::Diff { .. } | TreeKind::CustomDiff { .. } => String::new(),
+        };
+        Ok(ctx.new_str(&label))
+    });
+
+    // Whether the tree's root folders are all expanded ("expand") or not ("collapse"), so the
+    // panel's expand/collapse-all control reflects the panel state on open.
+    let k_mode = kind.clone();
+    method(ctx, obj, "RootsMode", move |ctx, _| {
+        let mode = match &k_mode {
+            TreeKind::Workspace { sid } => with_app("FileTreeModel.RootsMode", |app| {
+                cx::read(Dep::FilesTree(sid.clone()));
+                let expanded = app
+                    .kernel
+                    .slots
+                    .get(&crate::files::FILES)
+                    .sessions
+                    .get(sid)
+                    .is_some_and(|ws| {
+                        let roots: Vec<String> = ws.roots.iter().map(|root| root.root_id()).collect();
+                        roots.is_empty() || roots.iter().all(|id| ws.expanded_dirs.contains(id))
+                    });
+                Ok(if expanded { "expand" } else { "collapse" }.to_owned())
+            })?,
+            TreeKind::Diff { sid } => with_app("FileTreeModel.RootsMode", |app| {
+                cx::read(Dep::DiffTree(sid.clone()));
+                let expanded = session_review(app, sid).is_some_and(|sr| {
+                    let roots: Vec<&str> = sr.tree.children(None).filter(|id| id.starts_with('@')).collect();
+                    roots.is_empty() || roots.iter().all(|id| sr.tree.is_expanded(id))
+                });
+                Ok(if expanded { "expand" } else { "collapse" }.to_owned())
+            })?,
+            TreeKind::CustomDiff { .. } => "expand".to_owned(),
+        };
+        Ok(ctx.new_str(&mode))
+    });
+
     let k_rev = kind.clone();
     method(ctx, obj, "Reveal", move |ctx, args| {
         let path = arg_str(ctx, args, 0)?;
@@ -677,12 +726,15 @@ fn change_tree(app: &App, p: &Pal, sid: &str, kinds: Rc<HashMap<String, String>>
                 let (id, dir) = (tr.id.to_owned(), node.dir);
                 let glyph = (!dir).then(|| tree_icons::file(node.name.as_str()));
                 let on = selected.as_deref() == Some(tr.id);
-                // Root folder rows (`@<root>` ids, bare names shown) draw in the base text colour
-                // so a multi-root tree's roots read apart from the rows inside them.
+                // Root folder rows (`@<root>` ids) draw in the base text colour so a multi-root
+                // tree's roots read apart from the rows inside them, and carry the root's
+                // two-part name (`base · worktree`).
                 let strong = dir && tr.depth == 0 && id.starts_with('@');
+                let root_view = strong.then(|| s.root_switch_view(&sid_rows, &id)).flatten();
+                let row_name = root_view.as_ref().map_or(node.name.as_str(), |view| view.label.as_str());
                 // Review uses the same `@pierre/trees` component (`12px`, weight `500`) as Files
                 // (`packages/gui-plugins/src/review/panel.tsx:473`, `file/pierre-tree.tsx:37, 79`).
-                let row = chrome::tree_row_in(&pal, node.name.as_str(), tr.depth, dir.then(|| sr.tree.is_expanded(tr.id)), glyph, on, chrome::PIERRE, strong)
+                let row = chrome::tree_row_in(&pal, row_name, tr.depth, dir.then(|| sr.tree.is_expanded(tr.id)), glyph, on, chrome::PIERRE, strong)
                     .position_in_set(i + 1, count)
                     .children((!dir).then(|| kinds.get(tr.id).and_then(|k| letter(&pal, k).map(|l| l.ml(6.0)))).flatten())
                     .children(sr.folder_label(tr.id).map(|label| text(label).font(MONO_COUNT).color(pal.faint).ml(6.0)));
@@ -698,9 +750,7 @@ fn change_tree(app: &App, p: &Pal, sid: &str, kinds: Rc<HashMap<String, String>>
                 } else {
                     picked(row, &pick, tr.id)
                 };
-                let row = if dir && tr.depth == 0 && id.starts_with('@')
-                    && let Some(view) = s.root_switch_view(&sid_rows, &id)
-                {
+                let row = if let Some(view) = root_view {
                     let anchor = format!("review-root-switch-{}-{}", sid_rows, id.trim_start_matches('@'));
                     let sid_menu = sid_rows.clone();
                     let key_menu = id.clone();
@@ -712,11 +762,7 @@ fn change_tree(app: &App, p: &Pal, sid: &str, kinds: Rc<HashMap<String, String>>
                             tx.instant();
                             s.open_root_switch_menu(&sid_menu, &key_menu, &anchor, tx);
                         });
-                    row.children(Some(
-                        rune::row().gap(4.0).align(rune::Align::Center).ml(6.0)
-                            .child(text(view.detail).font(MONO_COUNT).color(pal.faint))
-                            .child(switch),
-                    ))
+                    row.children(Some(rune::row().gap(4.0).align(rune::Align::Center).ml(6.0).child(switch)))
                 } else {
                     row
                 };
