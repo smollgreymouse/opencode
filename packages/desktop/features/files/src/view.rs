@@ -369,7 +369,6 @@ fn attach_root_switch<H: FilesHost + 'static>(s: &dyn FilesHost, pal: &Pal, r: E
             .gap(4.0)
             .align(rune::Align::Center)
             .ml(6.0)
-            .child(text(view.detail).font(UI_SMALL).color(pal.faint).truncate())
             .child(switch),
     ))
 }
