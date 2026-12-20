@@ -61,10 +61,11 @@ fn on_filter_clear(host: &mut dyn FilesHost, tx: &mut Tx) {
 
 fn on_filter_key(host: &mut dyn FilesHost, ev: &KeyEvent, tx: &mut Tx) -> bool {
     host.side_quiet_clear();
-    [Bind::TabPrev, Bind::TabNext, Bind::PaneTabPrev, Bind::PaneTabNext]
+    ([Bind::TabPrev, Bind::TabNext, Bind::PaneTabPrev, Bind::PaneTabNext]
         .iter()
         .any(|b| b.matches_tx(ev, tx))
-        && host.handle_panels_key(ev, tx)
+        && host.handle_panels_key(ev, tx))
+        || (opencode_ui::popover::nav_step_tx(ev, false, tx).is_some() && crate::key_files(host, ev, tx))
 }
 
 fn on_tree_row_press(host: &mut dyn FilesHost, id: &str, is_dir: bool, tx: &mut Tx) {
@@ -272,7 +273,7 @@ fn render_tree_row(
     i: usize,
     raw: usize,
     attach_pick: &dyn Fn(El, Rc<str>, bool) -> El,
-    attach_root: &dyn Fn(El, &str) -> El,
+    attach_root: fn(&dyn FilesHost, El, &str, &str, &Pal) -> El,
     attach_ctx: fn(El, Rc<str>) -> El,
 ) -> El {
     let Some(w) = s.files().sessions.get(ctx.sid) else {
@@ -307,11 +308,182 @@ fn render_tree_row(
     .position_in_set(pos, size);
     let r = attach_pick(r, Rc::clone(&id), is_dir);
     let r = r.children(status.map(|st| chrome::change_letter(ctx.pal, st).ml(6.0)));
-    let r = if is_dir && tr.depth == 0 && id.starts_with('@') { attach_root(r, &id) } else { r };
+    let r = if is_dir && tr.depth == 0 && id.starts_with('@') { attach_root(s, r, ctx.sid, &id, ctx.pal) } else { r };
     attach_ctx(r, id)
 }
 
+struct TreeViewArgs<'a> {
+    ws: &'a SessionFiles,
+    active_path: Option<&'a str>,
+    kinds: Option<Rc<HashMap<String, String>>>,
+    pick: Option<Rc<dyn Fn(El, String) -> El>>,
+}
+
+struct TreeRowState {
+    visible_indices: Rc<[usize]>,
+    sibling_pos: Rc<Vec<(usize, usize)>>,
+    sid: String,
+    active_path: Option<String>,
+    kinds: Option<Rc<HashMap<String, String>>>,
+    pick: Option<Rc<dyn Fn(El, String) -> El>>,
+    pal: Pal,
+}
+
+fn attach_default_tree_pick<H: FilesHost + 'static>(r: El, id: Rc<str>, is_dir: bool) -> El {
+    let id_dbl = Rc::clone(&id);
+    let r = r.on_press(move |s: &mut H, tx: &mut Tx| on_tree_row_press(s, &id, is_dir, tx));
+    if is_dir {
+        return r;
+    }
+    r.on_double_press(move |s: &mut H, tx: &mut Tx| {
+        ops::open_workspace_file_or_page(s, &id_dbl, false, tx);
+    })
+}
+
+fn attach_root_switch<H: FilesHost + 'static>(s: &dyn FilesHost, r: El, sid: &str, root_key: &str, pal: &Pal) -> El {
+    let Some(view) = s.root_switch_view(sid, root_key) else { return r };
+    let anchor = format!("files-root-switch-{}-{}", sid, root_key.trim_start_matches('@'));
+    let sid_menu = sid.to_owned();
+    let key_menu = root_key.to_owned();
+    let switch = text(if view.can_switch { " ▾" } else { "" })
+        .font(UI_SMALL)
+        .color(if view.can_switch { pal.muted } else { pal.faint })
+        .label(if view.can_switch { t!("rune.files.root.worktree") } else { "" })
+        .on_press(move |s: &mut H, tx: &mut Tx| {
+            tx.instant();
+            s.open_root_switch_menu(&sid_menu, &key_menu, &anchor, tx);
+        });
+    r.children(Some(rune::row().gap(4.0).align(rune::Align::Center).ml(6.0).child(switch)))
+}
+
+#[inline(never)]
+fn build_tree_row_at(
+    s: &dyn FilesHost,
+    st: &TreeRowState,
+    i: usize,
+    attach_default_pick: fn(El, Rc<str>, bool) -> El,
+    attach_root: fn(&dyn FilesHost, El, &str, &str, &Pal) -> El,
+    attach_ctx: fn(El, Rc<str>) -> El,
+) -> El {
+    let ctx = TreeRowCtx {
+        sid: &st.sid,
+        active_path: st.active_path.as_deref(),
+        kinds: st.kinds.as_deref(),
+        pal: &st.pal,
+        sibling_pos: &st.sibling_pos,
+    };
+    render_tree_row(
+        s,
+        &ctx,
+        i,
+        st.visible_indices[i],
+        &|r, id, is_dir| {
+            if !is_dir && let Some(attach) = &st.pick {
+                return attach(r, id.to_string());
+            }
+            attach_default_pick(r, id, is_dir)
+        },
+        attach_root,
+        attach_ctx,
+    )
+}
+
+mod tree_ops {
+    use std::marker::PhantomData;
+    use std::rc::Rc;
+
+    use opencode_ui::palette::Pal;
+    use rune::{El, KeyEvent, Tx};
+
+    use super::{
+        TREE_ROW_H, TreeRowState, attach_default_tree_pick, attach_open_in_context, attach_root_switch,
+        attach_tree_width, build_tree_row_at, emit_tree_row_key, tree_key, tree_scroll,
+    };
+    use crate::FilesHost;
+
+    pub(super) struct Wire<H>(PhantomData<fn(&mut H)>);
+
+    pub(super) const fn wire<H: FilesHost + 'static>() -> Wire<H> {
+        Wire(PhantomData)
+    }
+
+    pub(super) trait TreeViewOps: 'static {
+        fn wire_list(
+            &self,
+            list: El,
+            sid_key: String,
+            sid_keys: String,
+            idx_keys: Rc<[usize]>,
+            state: TreeRowState,
+        ) -> El;
+        fn wrap_scroll(&self, p: &Pal, session_id: &str, version: u64, list: El) -> El;
+    }
+
+    const _: Option<&dyn TreeViewOps> = None;
+
+    impl<H: FilesHost + 'static> TreeViewOps for Wire<H> {
+        fn wire_list(
+            &self,
+            list: El,
+            sid_key: String,
+            sid_keys: String,
+            idx_keys: Rc<[usize]>,
+            state: TreeRowState,
+        ) -> El {
+            let count = idx_keys.len();
+            list.on_key(move |s: &mut H, ev: &KeyEvent, tx: &mut Tx| tree_key(s, &sid_key, ev, tx))
+                .virtual_rows_key_with(
+                    count,
+                    TREE_ROW_H,
+                    move |s: &H, i, emit| emit_tree_row_key(s, &sid_keys, idx_keys[i], emit),
+                    move |s: &H, i| {
+                        build_tree_row_at(
+                            s,
+                            &state,
+                            i,
+                            attach_default_tree_pick::<H>,
+                            attach_root_switch::<H>,
+                            attach_open_in_context::<H>,
+                        )
+                    },
+                )
+        }
+
+        fn wrap_scroll(&self, p: &Pal, session_id: &str, version: u64, list: El) -> El {
+            let list = attach_tree_width::<H>("files-tree", session_id, version, list);
+            tree_scroll::<H>(p, "files-tree", session_id, list)
+        }
+    }
+}
+
+#[inline(never)]
+fn workspace_tree_view_inner(
+    ops: &dyn tree_ops::TreeViewOps,
+    p: &Pal,
+    session_id: &str,
+    args: TreeViewArgs<'_>,
+) -> El {
+    let PreparedTree { visible_indices, version, sibling_pos } = prepare_tree_view(args.ws);
+    let idx_keys = Rc::clone(&visible_indices);
+    let state = TreeRowState {
+        visible_indices,
+        sibling_pos,
+        sid: session_id.to_owned(),
+        active_path: args.active_path.map(str::to_owned),
+        kinds: args.kinds,
+        pick: args.pick,
+        pal: *p,
+    };
+    let list = ops
+        .wire_list(tree_list_shell(), session_id.to_owned(), session_id.to_owned(), idx_keys, state)
+        .virtual_rows_version(version);
+    // Desktop's Pierre tree scrolls itself on both axes, with its own bar (`--trees-fg` muted
+    // on `bg-base`, `gui-plugins/src/file/pierre-tree.tsx:36-50`).
+    ops.wrap_scroll(p, session_id, version, list)
+}
+
 /// Like [`workspace_tree_view`], replacing file-row press handlers with `pick` when provided.
+#[inline]
 pub fn workspace_tree_view_with_pick<H: FilesHost + 'static>(
     p: &Pal,
     session_id: &str,
@@ -320,77 +492,12 @@ pub fn workspace_tree_view_with_pick<H: FilesHost + 'static>(
     kinds: Option<Rc<HashMap<String, String>>>,
     pick: Option<Rc<dyn Fn(El, String) -> El>>,
 ) -> El {
-    let PreparedTree { visible_indices, version, sibling_pos } = prepare_tree_view(ws);
-    let (count, idx_keys, sid_key, sid_keys, sid_rows) = (
-        visible_indices.len(),
-        Rc::clone(&visible_indices),
-        session_id.to_owned(),
-        session_id.to_owned(),
-        session_id.to_owned(),
-    );
-    let (act_owned, pal) = (active_path.map(str::to_owned), *p);
-    let list = tree_list_shell()
-        .on_key(move |s: &mut H, ev: &KeyEvent, tx: &mut Tx| tree_key(s, &sid_key, ev, tx))
-        .virtual_rows_key_with(
-            count,
-            TREE_ROW_H,
-            move |s: &H, i, emit| emit_tree_row_key(s, &sid_keys, idx_keys[i], emit),
-            move |s: &H, i| {
-                let ctx = TreeRowCtx {
-                    sid: &sid_rows,
-                    active_path: act_owned.as_deref(),
-                    kinds: kinds.as_deref(),
-                    pal: &pal,
-                    sibling_pos: &sibling_pos,
-                };
-                render_tree_row(
-                    s,
-                    &ctx,
-                    i,
-                    visible_indices[i],
-                    &|r, id, is_dir| {
-                        if !is_dir && let Some(attach) = &pick {
-                            return attach(r, id.to_string());
-                        }
-                        let id_dbl = Rc::clone(&id);
-                        let r = r.on_press(move |s: &mut H, tx: &mut Tx| on_tree_row_press(s, &id, is_dir, tx));
-                        if is_dir {
-                            return r;
-                        }
-                        r.on_double_press(move |s: &mut H, tx: &mut Tx| {
-                            ops::open_workspace_file_or_page(s, &id_dbl, false, tx);
-                        })
-                    },
-                    &|r, root_key| {
-                        let Some(view) = s.root_switch_view(&sid_rows, root_key) else { return r };
-                        let anchor = format!("files-root-switch-{}-{}", sid_rows, root_key.trim_start_matches('@'));
-                        let sid_menu = sid_rows.clone();
-                        let key_menu = root_key.to_owned();
-                        let switch = text(if view.can_switch { " ▾" } else { "" })
-                            .font(UI_SMALL)
-                            .color(if view.can_switch { pal.muted } else { pal.faint })
-                            .label(if view.can_switch { t!("rune.files.root.worktree") } else { "" })
-                            .on_press(move |s: &mut H, tx: &mut Tx| {
-                                tx.instant();
-                                s.open_root_switch_menu(&sid_menu, &key_menu, &anchor, tx);
-                            });
-                        r.children(Some(
-                            rune::row()
-                                .gap(4.0)
-                                .align(rune::Align::Center)
-                                .ml(6.0)
-                                .child(switch),
-                        ))
-                    },
-                    attach_open_in_context::<H>,
-                )
-            },
-        )
-        .virtual_rows_version(version);
-    let list = attach_tree_width::<H>("files-tree", session_id, version, list);
-    // Desktop's Pierre tree scrolls itself on both axes, with its own bar (`--trees-fg` muted
-    // on `bg-base`, `gui-plugins/src/file/pierre-tree.tsx:36-50`).
-    tree_scroll::<H>(p, "files-tree", session_id, list)
+    workspace_tree_view_inner(
+        &tree_ops::wire::<H>(),
+        p,
+        session_id,
+        TreeViewArgs { ws, active_path, kinds, pick },
+    )
 }
 
 type SiblingPosCache = (Weak<[usize]>, u64, Rc<Vec<(usize, usize)>>);
