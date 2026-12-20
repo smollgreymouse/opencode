@@ -19,8 +19,10 @@ module.exports = plugin.defineWindow((ctx) => {
     const Diff = ctx.GetService("Diff");
     const Contracts = ctx.GetService("Contracts");
     const Store = ctx.GetService("Store");
+    const Menu = ctx.GetService("Menu");
     const env = {
         I18n,
+        Menu,
         Layout,
         Workspace,
         Diff,
