@@ -213,9 +213,9 @@ fn footer_impl<H: SendFailedViewHost>(host: &H, p: &Pal, id: &str) -> Option<El>
         }
         FooterActions::OutboxFailed => {
             let retry = id.to_owned();
-            line = line.child(action::<H>(p, "retry-send", opencode_i18n::t!("rune.send.retry"), move |s, tx| on_outbox_retry(s, &retry, tx)));
+            line = line.child(action::<H>(p, "retry-send", opencode_i18n::t!("rune.send.retry"), move |s, tx| <H as SendFailedViewHost>::with_host_mut(s, |h| on_outbox_retry(h, &retry, tx))));
             let delete = id.to_owned();
-            line = line.child(action::<H>(p, "delete-send", opencode_i18n::t!("common.delete"), move |s, tx| on_outbox_delete(s, &delete, tx)));
+            line = line.child(action::<H>(p, "delete-send", opencode_i18n::t!("common.delete"), move |s, tx| <H as SendFailedViewHost>::with_host_mut(s, |h| on_outbox_delete(h, &delete, tx))));
         }
         FooterActions::LocalFailed { can_edit } => {
             let retry = id.to_owned();
