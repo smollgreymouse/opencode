@@ -52,11 +52,13 @@ export const registry = {
   no_project: "Start desktop sessions without choosing a project, each in its own persistent working directory.",
   sidebar_multi_select:
     "In the desktop and web app sidebar, select several sessions or tabs with shift-click and cmd/ctrl-click and act on them together: archive, delete, pin, mute, mark read, regenerate titles and close tabs.",
+  worktree_roots:
+    "Select per-root worktree directories in the desktop Files and Review panels, keep root selections per session, and let the agent switch extra roots with the root_switch tool.",
 } as const satisfies Record<string, string>
 export type Key = keyof typeof registry
 
 /** Flags the server reports to clients at `GET /api/experimental/flag`, so they can adapt their UI. */
-export const ui: readonly Key[] = ["full_codemode", "mcp_apps", "sidebar_multi_select", "no_project"]
+export const ui: readonly Key[] = ["full_codemode", "mcp_apps", "sidebar_multi_select", "no_project", "worktree_roots"]
 
 export const optInOnly: ReadonlySet<Key> = new Set(["todo", "model_speeds"])
 

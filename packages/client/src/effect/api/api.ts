@@ -737,6 +737,24 @@ export type ExperimentalSessionLogOutput =
             readonly location: { readonly directory: AbsolutePath; readonly workspaceID?: Workspace.ID | undefined }
             readonly projectID: Project.ID
             readonly subpath?: RelativePath | undefined
+            readonly rootRevision?: number | undefined
+          }
+        }
+      | {
+          readonly id: Event.ID
+          readonly created: number
+          readonly metadata?: { readonly [x: string]: unknown } | undefined
+          readonly type: "session.root_selection.updated"
+          readonly durable: { readonly aggregateID: string; readonly seq: Event.Seq; readonly version: Event.Version }
+          readonly location?:
+            | { readonly directory: AbsolutePath; readonly workspaceID?: Workspace.ID | undefined }
+            | undefined
+          readonly data: {
+            readonly sessionID: Session.ID
+            readonly rootID: string
+            readonly directory: AbsolutePath
+            readonly previousDirectory?: AbsolutePath | undefined
+            readonly rootRevision: number
           }
         }
       | {
@@ -1527,6 +1545,69 @@ export interface ExperimentalSessionApi<E = never> {
   readonly log: ExperimentalSessionLogOperation<E>
 }
 
+export type ExperimentalServerSessionRootListInput = { readonly sessionID: Session.ID }
+export type ExperimentalServerSessionRootListOutput = {
+  readonly revision: number
+  readonly roots: ReadonlyArray<{
+    readonly rootID: string
+    readonly rootKey: string
+    readonly kind: "main" | "reference"
+    readonly aliases: ReadonlyArray<string>
+    readonly configuredDirectory: AbsolutePath
+    readonly baseDirectory: AbsolutePath
+    readonly directory: AbsolutePath
+    readonly projectID: Project.ID
+    readonly display: string
+    readonly baseName: string
+    readonly worktreeName?: string | undefined
+    readonly isGit: boolean
+    readonly history: ReadonlyArray<{
+      readonly directory: AbsolutePath
+      readonly selected: boolean
+      readonly lastSeen: number
+    }>
+  }>
+}
+export type ExperimentalServerSessionRootListOperation<E = never> = (
+  input: ExperimentalServerSessionRootListInput,
+) => Effect.Effect<ExperimentalServerSessionRootListOutput, E>
+
+export type ExperimentalServerSessionRootSwitchInput = {
+  readonly sessionID: Session.ID
+  readonly rootID: string
+  readonly directory: AbsolutePath
+}
+export type ExperimentalServerSessionRootSwitchOutput = {
+  readonly revision: number
+  readonly roots: ReadonlyArray<{
+    readonly rootID: string
+    readonly rootKey: string
+    readonly kind: "main" | "reference"
+    readonly aliases: ReadonlyArray<string>
+    readonly configuredDirectory: AbsolutePath
+    readonly baseDirectory: AbsolutePath
+    readonly directory: AbsolutePath
+    readonly projectID: Project.ID
+    readonly display: string
+    readonly baseName: string
+    readonly worktreeName?: string | undefined
+    readonly isGit: boolean
+    readonly history: ReadonlyArray<{
+      readonly directory: AbsolutePath
+      readonly selected: boolean
+      readonly lastSeen: number
+    }>
+  }>
+}
+export type ExperimentalServerSessionRootSwitchOperation<E = never> = (
+  input: ExperimentalServerSessionRootSwitchInput,
+) => Effect.Effect<ExperimentalServerSessionRootSwitchOutput, E>
+
+export interface ExperimentalServerSessionRootApi<E = never> {
+  readonly list: ExperimentalServerSessionRootListOperation<E>
+  readonly switch: ExperimentalServerSessionRootSwitchOperation<E>
+}
+
 export type MessageListInput = {
   readonly sessionID: Session.ID
   readonly limit?: number | undefined
@@ -2239,6 +2320,7 @@ export type EventSubscribeInput = {
         | "session.agent.selected"
         | "session.model.selected"
         | "session.moved"
+        | "session.root_selection.updated"
         | "session.renamed"
         | "session.metadata.updated"
         | "session.permissions"
@@ -3593,6 +3675,7 @@ export interface AppApi<E = never> {
   readonly session: SessionApi<E>
   readonly experimental: ExperimentalApi<E> & {
     readonly session: ExperimentalSessionApi<E>
+    readonly "server.session-root": ExperimentalServerSessionRootApi<E>
     readonly generate: ExperimentalGenerateApi<E>
     readonly voice: ExperimentalVoiceApi<E>
     readonly integration: ExperimentalIntegrationApi<E>

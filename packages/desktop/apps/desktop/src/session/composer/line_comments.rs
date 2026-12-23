@@ -544,34 +544,51 @@ impl Feature<App> for AnnotationsFeature {
     }
 }
 
-/// `(display, alias)` pairs for the Files tree's reference roots of `sid`.
+/// `(display, root_key)` pairs for the Files tree's reference roots of `sid`.
 fn files_annotation_roots(s: &App, sid: &str) -> Vec<(String, String)> {
-    s.kernel
+    let from_workspace: Vec<(String, String)> = s
+        .kernel
         .slots
         .untracked(&crate::files::FILES)
         .sessions
         .get(sid)
-        .map(|ws| {
-            ws.roots
-                .iter()
-                .filter_map(|root| root.alias.as_ref().map(|alias| (root.display.clone(), alias.clone())))
-                .collect()
-        })
+        .map(|ws| ws.roots.iter().filter(|root| root.root_key != "main").map(|root| (root.display.clone(), root.root_key.clone())).collect())
+        .unwrap_or_default();
+    if !from_workspace.is_empty() { return from_workspace; }
+    s.session_root_snapshot(sid)
+        .map(|list| list.roots.iter().filter(|root| !root.is_main()).map(|root| (root.display.clone(), root.root_key.clone())).collect())
         .unwrap_or_default()
 }
 
-fn files_canonical_path(directory: &str, roots: &[(String, String)], path: &str) -> String {
-    let main = opencode_kit::references::main_display(directory);
+fn main_display_for(s: &App, sid: &str, directory: &str) -> String {
+    if let Some(display) = s
+        .session_root_snapshot(sid)
+        .and_then(|list| list.roots.iter().find(|root| root.is_main()).map(|root| root.display.clone()))
+    {
+        return display;
+    }
+    // Stable across worktree moves: the project's canonical folder, not the session directory.
+    if let Some(directory) = s
+        .session_untracked(sid)
+        .and_then(|info| s.project_for_session(info))
+        .map(|project| project.directory.clone())
+    {
+        return opencode_kit::references::main_display(&directory);
+    }
+    opencode_kit::references::main_display(directory)
+}
+
+fn files_canonical_path(directory: &str, main: &str, roots: &[(String, String)], path: &str) -> String {
     let Some((root, rel)) = opencode_kit::references::parse_reference_path(path) else {
         return path.to_owned();
     };
-    if root == main {
+    if root == main || root == opencode_kit::references::main_display(directory) {
         return rel.to_owned();
     }
     roots
         .iter()
         .find(|(display, _)| display == root)
-        .map(|(_, alias)| opencode_kit::references::format_reference_path(alias, rel))
+        .map(|(_, key)| opencode_kit::references::format_reference_path(key, rel))
         .unwrap_or_else(|| path.to_owned())
 }
 
@@ -580,7 +597,8 @@ pub(crate) fn files_canonical_key(s: &App, sid: &str, path: &str) -> String {
     let Some(directory) = s.session_untracked(sid).map(|info| info.directory.clone()) else {
         return path.to_owned();
     };
-    files_canonical_path(&directory, &files_annotation_roots(s, sid), path)
+    let main = main_display_for(s, sid, &directory);
+    files_canonical_path(&directory, &main, &files_annotation_roots(s, sid), path)
 }
 
 /// Notes for a Files surface: its view paths (`@<display>/rel`) map into canonical annotation
@@ -591,7 +609,8 @@ pub(crate) fn files_notes(s: &App, sid: &str, surface: Surface) -> std::rc::Rc<h
         return host::Notes::new(server, sid, surface);
     };
     let roots = files_annotation_roots(s, sid);
-    let key = move |path: &str| files_canonical_path(&directory, &roots, path);
+    let main = main_display_for(s, sid, &directory);
+    let key = move |path: &str| files_canonical_path(&directory, &main, &roots, path);
     host::Notes::mapped(server, sid, surface, std::rc::Rc::new(key))
 }
 
@@ -608,30 +627,53 @@ pub(crate) fn files_doc_path(s: &App, sid: &str, key: &str) -> String {
     let files = s.kernel.slots.untracked(&crate::files::FILES);
     let stored = files.sessions.get(sid).map(|ws| ws.roots.as_slice()).unwrap_or(&[]);
     let roots_loaded = !stored.is_empty();
-    let alias_pairs: Vec<(String, String)> = if roots_loaded {
+    let root_pairs: Vec<(String, String, Vec<String>)> = if roots_loaded {
         stored
             .iter()
-            .filter_map(|root| root.alias.as_ref().map(|alias| (root.display.clone(), alias.clone())))
+            .filter(|root| root.root_key != "main")
+            .map(|root| {
+                let mut aliases = root.aliases.clone();
+                aliases.push(root.root_key.clone());
+                (root.display.clone(), root.root_key.clone(), aliases)
+            })
+            .collect()
+    } else if let Some(list) = s.session_root_snapshot(sid) {
+        list.roots
+            .iter()
+            .filter(|root| !root.is_main())
+            .map(|root| {
+                let mut aliases = root.aliases.clone();
+                aliases.push(root.root_key.clone());
+                (root.display.clone(), root.root_key.clone(), aliases)
+            })
             .collect()
     } else if files.refs_match_directory(&directory) {
         opencode_kit::references::panel_root_list(&files.refs, &directory)
             .into_iter()
-            .map(|root| (root.display, root.alias))
+            .map(|root| {
+                let mut aliases = vec![root.alias.clone()];
+                aliases.push(root.display.clone());
+                (root.display, root.alias, aliases)
+            })
             .collect()
     } else {
         Vec::new()
     };
     if let Some((alias, rel)) = opencode_kit::references::parse_reference_path(key) {
-        return alias_pairs
+        if alias == "main" {
+            let main = main_display_for(s, sid, &directory);
+            return opencode_kit::references::format_reference_path(&main, rel);
+        }
+        return root_pairs
             .iter()
-            .find(|(_, config_alias)| config_alias == alias)
-            .map(|(display, _)| format!("@{display}/{rel}"))
+            .find(|(_, root_key, aliases)| root_key == alias || aliases.iter().any(|name| name == alias))
+            .map(|(display, _, _)| format!("@{display}/{rel}"))
             .unwrap_or_else(|| key.to_owned());
     }
     if !roots_loaded && !s.live() {
         return key.to_owned();
     }
-    let main = opencode_kit::references::main_display(&directory);
+    let main = main_display_for(s, sid, &directory);
     opencode_kit::references::format_reference_path(&main, key)
 }
 
@@ -642,7 +684,10 @@ fn files_ref_roots_ready(s: &App, sid: &str) -> bool {
         return false;
     };
     let files = s.kernel.slots.untracked(&crate::files::FILES);
-    if files.sessions.get(sid).is_some_and(|ws| ws.roots.iter().any(|root| root.alias.is_some())) {
+    if files.sessions.get(sid).is_some_and(|ws| ws.roots.iter().any(|root| root.root_key != "main")) {
+        return true;
+    }
+    if s.session_root_snapshot(sid).is_some_and(|list| list.roots.iter().any(|root| !root.is_main())) {
         return true;
     }
     files.refs_match_directory(&directory) && (files.refs.is_ready() || !files.refs.roots().is_empty())
@@ -680,11 +725,19 @@ pub(crate) fn review_notes(s: &App, sid: &str, surface: Surface) -> std::rc::Rc<
     let Some(directory) = s.session_untracked(sid).map(|info| info.directory.clone()) else {
         return host::Notes::new(server, sid, surface);
     };
-    let main = opencode_kit::references::main_display(&directory);
-    let roots = crate::review::annotation_roots(
-        &s.kernel.slots.untracked(&crate::review::REVIEW).refs,
-        &directory,
-    );
+    let main = main_display_for(s, sid, &directory);
+    let roots: Vec<(String, String)> = if let Some(list) = s.session_root_snapshot(sid) {
+        list.roots
+            .iter()
+            .filter(|root| !root.is_main())
+            .map(|root| (root.display.clone(), root.root_key.clone()))
+            .collect()
+    } else {
+        crate::review::annotation_roots(
+            &s.kernel.slots.untracked(&crate::review::REVIEW).refs,
+            &directory,
+        )
+    };
     let key = move |path: &str| {
         let Some((root, rel)) = opencode_kit::references::parse_reference_path(path) else {
             return path.to_owned();
@@ -706,6 +759,27 @@ pub(crate) fn review_doc_path(s: &App, sid: &str, key: &str) -> String {
     let Some(directory) = s.session_untracked(sid).map(|info| info.directory.clone()) else {
         return key.to_owned();
     };
+    if let Some(list) = s.session_root_snapshot(sid) {
+        let main = main_display_for(s, sid, &directory);
+        let main_root = s.kernel.slots.untracked(&crate::review::REVIEW).sessions.get(sid)
+            .and_then(|sr| sr.main_root.as_deref());
+        let Some((root, rel)) = opencode_kit::references::parse_reference_path(key) else {
+            return match main_root {
+                Some(_) => opencode_kit::references::format_reference_path(&main, key),
+                None => key.to_owned(),
+            };
+        };
+        if root == "main" || root == main {
+            return opencode_kit::references::format_reference_path(&main, rel);
+        }
+        if let Some(found) = list.roots.iter().find(|info| {
+            !info.is_main()
+                && (info.root_key == root || info.display == root || info.aliases.iter().any(|alias| alias == root))
+        }) {
+            return format!("@{}/{}", found.display, rel);
+        }
+        return key.to_owned();
+    }
     let review = s.kernel.slots.untracked(&crate::review::REVIEW);
     let main_root = review.sessions.get(sid).and_then(|sr| sr.main_root.as_deref());
     crate::review::annotation_doc_path(&review.refs, &directory, main_root, key)
@@ -718,22 +792,39 @@ pub(crate) fn annotation_read_target(s: &App, directory: &str, key: &str) -> Opt
     let Some((root, rel)) = opencode_kit::references::parse_reference_path(key) else {
         return Some((directory.to_owned(), key.to_owned()));
     };
+    if root == "main" {
+        return Some((directory.to_owned(), rel.to_owned()));
+    }
+    let files = s.kernel.slots.untracked(&crate::files::FILES);
+    let files_match = files
+        .sessions
+        .values()
+        .filter(|ws| ws.roots.first().is_some_and(|main| opencode_kit::path::same(&main.dir, directory)))
+        .flat_map(|ws| ws.roots.iter())
+        .find(|root_entry| {
+            root_entry.root_key == root
+                || root_entry.display == root
+                || root_entry.aliases.iter().any(|alias| alias == root)
+        })
+        .map(|root_entry| root_entry.dir.clone());
+    if let Some(path) = files_match {
+        return Some((path, rel.to_owned()));
+    }
+    for view in s.kernel.slots.untracked(&crate::workspace::roots::ROOTS).sessions.values() {
+        if let Some(found) = view.list.roots.iter().find(|root_info| {
+            !root_info.is_main()
+                && (root_info.root_key == root
+                    || root_info.display == root
+                    || root_info.aliases.iter().any(|alias| alias == root))
+        }) {
+            return Some((found.directory.clone(), rel.to_owned()));
+        }
+    }
     let review = s.kernel.slots.untracked(&crate::review::REVIEW);
     let review_matches = review.refs_match_directory(directory);
     let path = review_matches
         .then(|| review.refs.root(root).map(|reference| reference.path.clone()))
         .flatten()
-        .or_else(|| {
-            s.kernel
-                .slots
-                .untracked(&crate::files::FILES)
-                .sessions
-                .values()
-                .filter(|ws| ws.roots.first().is_some_and(|main| opencode_kit::path::same(&main.dir, directory)))
-                .flat_map(|ws| ws.roots.iter())
-                .find(|root_entry| root_entry.alias.as_deref() == Some(root))
-                .map(|root_entry| root_entry.dir.clone())
-        })
         .or_else(|| review.refs.root(root).map(|reference| reference.path.clone()))?;
     Some((path, rel.to_owned()))
 }

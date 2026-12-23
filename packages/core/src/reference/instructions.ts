@@ -2,8 +2,9 @@ export * as ReferenceInstructions from "./instructions.js"
 
 import { makeLocationNode } from "@opencode/util/effect/app-node"
 import { Context, Effect, Layer, Schema } from "effect"
-import { Reference } from "../reference.js"
+import { SessionRoots } from "../session/root.js"
 import { Instructions } from "../instructions/index.js"
+import type { Session } from "@opencode/schema/session"
 
 const Summary = Schema.Struct({
   name: Schema.String,
@@ -43,7 +44,7 @@ const update = Instructions.listUpdate<typeof Summary.Type>({
 })
 
 export interface Interface {
-  readonly load: () => Effect.Effect<Instructions.List>
+  readonly load: (sessionID: Session.ID) => Effect.Effect<Instructions.List>
 }
 
 export class Service extends Context.Service<Service, Interface>()("@opencode/ReferenceInstructions") {}
@@ -51,11 +52,11 @@ export class Service extends Context.Service<Service, Interface>()("@opencode/Re
 const layer = Layer.effect(
   Service,
   Effect.gen(function* () {
-    const references = yield* Reference.Service
+    const references = yield* SessionRoots.Service
 
     return Service.of({
-      load: Effect.fn("ReferenceInstructions.load")(function* () {
-        const available = (yield* references.list())
+      load: Effect.fn("ReferenceInstructions.load")(function* (sessionID) {
+        const available = (yield* references.effectiveReferences(sessionID).pipe(Effect.catch(() => Effect.succeed([]))))
           .filter((reference) => reference.description !== undefined)
           .map((reference) => ({
             name: reference.name,
@@ -79,4 +80,4 @@ const layer = Layer.effect(
   }),
 )
 
-export const node = makeLocationNode({ service: Service, layer, deps: [Reference.node] })
+export const node = makeLocationNode({ service: Service, layer, deps: [SessionRoots.node] })

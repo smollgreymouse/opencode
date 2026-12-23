@@ -153,6 +153,7 @@ impl crate::FilesPane {
 }
 
 pub fn ensure_workspace_files(host: &mut dyn FilesHost, session_id: &str) {
+    host.ensure_session_roots(session_id);
     let Some(srv) = host.live_server().cloned() else {
         if host.files().sessions.get(session_id).is_some_and(|w| w.tree_load.is_ready()) { return; }
         // Only populate from fixture when a real fixture/demo workspace is configured;

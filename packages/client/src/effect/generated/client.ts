@@ -115,6 +115,10 @@ import type {
   ExperimentalSessionInstructionsEntryRemoveOutput,
   ExperimentalSessionLogInput,
   ExperimentalSessionLogOutput,
+  ExperimentalServerSessionRootListInput,
+  ExperimentalServerSessionRootListOutput,
+  ExperimentalServerSessionRootSwitchInput,
+  ExperimentalServerSessionRootSwitchOutput,
   MessageListInput,
   MessageListOutput,
   ModelListInput,
@@ -1020,6 +1024,32 @@ const adaptGroupExperimentalSession = (raw: RawClient["server.session"]) => ({
     },
   },
   log: EndpointExperimentalSessionLog(raw),
+})
+
+const EndpointExperimentalServerSessionRootList =
+  (raw: RawClient["server.session-root"]) => (input: ExperimentalServerSessionRootListInput) =>
+    preserveEffect<ExperimentalServerSessionRootListOutput>()(
+      raw["session-root.list"]({ params: { sessionID: input["sessionID"] } }).pipe(
+        Effect.mapError(mapClientError),
+        Effect.map((value) => value.data),
+      ),
+    )
+
+const EndpointExperimentalServerSessionRootSwitch =
+  (raw: RawClient["server.session-root"]) => (input: ExperimentalServerSessionRootSwitchInput) =>
+    preserveEffect<ExperimentalServerSessionRootSwitchOutput>()(
+      raw["session-root.switch"]({
+        params: { sessionID: input["sessionID"] },
+        payload: { rootID: input["rootID"], directory: input["directory"] },
+      }).pipe(
+        Effect.mapError(mapClientError),
+        Effect.map((value) => value.data),
+      ),
+    )
+
+const adaptGroupExperimentalServerSessionRoot = (raw: RawClient["server.session-root"]) => ({
+  list: EndpointExperimentalServerSessionRootList(raw),
+  switch: EndpointExperimentalServerSessionRootSwitch(raw),
 })
 
 const EndpointMessageList = (raw: RawClient["server.message"]) => (input: MessageListInput) =>
@@ -2529,6 +2559,7 @@ const adaptClient = (raw: RawClient) => {
     experimental: {
       ...adaptGroupExperimental(raw["server.experimental"]),
       session: adaptGroupExperimentalSession(raw["server.session"]),
+      "server.session-root": adaptGroupExperimentalServerSessionRoot(raw["server.session-root"]),
       generate: adaptGroupExperimentalGenerate(raw["server.generate"]),
       voice: adaptGroupExperimentalVoice(raw["server.voice"]),
       integration: adaptGroupExperimentalIntegration(raw["server.integration"]),

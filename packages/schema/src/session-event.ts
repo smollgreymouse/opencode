@@ -6,7 +6,7 @@ import { Event } from "./event.js"
 import { FinishReason } from "./llm.js"
 import { Content } from "./tool.js"
 import { Model } from "./model.js"
-import { NonNegativeInt, PositiveInt, RelativePath } from "./schema.js"
+import { AbsolutePath, NonNegativeInt, PositiveInt, RelativePath } from "./schema.js"
 import { SessionID } from "./session-id.js"
 import { SessionMetadata } from "./session-metadata.js"
 import { Location } from "./location.js"
@@ -85,9 +85,23 @@ export const Moved = Event.durable({
   schema: {
     ...Base,
     ...SessionInbox.MovePayload.fields,
+    rootRevision: NonNegativeInt.pipe(optional),
   },
 })
 export type Moved = typeof Moved.Type
+
+export const RootSelectionUpdated = Event.durable({
+  type: "session.root_selection.updated",
+  ...options,
+  schema: {
+    ...Base,
+    rootID: Schema.String,
+    directory: AbsolutePath,
+    previousDirectory: AbsolutePath.pipe(optional),
+    rootRevision: NonNegativeInt,
+  },
+})
+export type RootSelectionUpdated = typeof RootSelectionUpdated.Type
 
 export const Renamed = Event.durable({
   type: "session.renamed",
@@ -683,6 +697,7 @@ export const Definitions = Event.inventory(
   AgentSelected,
   ModelSelected,
   Moved,
+  RootSelectionUpdated,
   Renamed,
   MetadataUpdated,
   Permissions,
