@@ -406,12 +406,23 @@ pub fn parse_location(v: &Value) -> Option<LocationInfo> {
     })
 }
 
+/// One project-managed multi-root reference root (`Project.ManagedReference`): its alias, its
+/// absolute local directory path, and its optional description.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ManagedReference {
+    pub name: String,
+    pub path: String,
+    pub description: String,
+}
+
 /// What a project's settings edit (Settings › Projects › a project): its name as given (empty
-/// when it goes by its folder's) and its worktree startup script (`commands.start`).
+/// when it goes by its folder's), its worktree startup script (`commands.start`), and its
+/// project-managed reference roots (`experimental.references`).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ProjectMeta {
     pub name: String,
     pub start: String,
+    pub references: Vec<ManagedReference>,
 }
 
 fn meta_store() -> &'static Mutex<ScopedMap<ProjectMeta>> {
@@ -530,9 +541,24 @@ pub fn parse_project(p: &Value) -> Option<Project> {
     let id = str_of(&p["id"]);
     if !id.is_empty() {
         let is_git = p["vcs"].as_str() == Some("git");
+        let references = p["experimental"]["references"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|item| {
+                let name = item["name"].as_str().unwrap_or("").to_owned();
+                let path = item["path"].as_str().unwrap_or("").to_owned();
+                (!name.is_empty() && !path.is_empty()).then(|| ManagedReference {
+                    name,
+                    path,
+                    description: item["description"].as_str().unwrap_or("").to_owned(),
+                })
+            })
+            .collect();
         let meta = ProjectMeta {
             name: p["name"].as_str().map(str::trim).unwrap_or("").to_owned(),
             start: p["commands"]["start"].as_str().unwrap_or("").to_owned(),
+            references,
         };
         with_scope(|scope| {
             let mut outer = project_vcs_store().lock().unwrap_or_else(PoisonError::into_inner);

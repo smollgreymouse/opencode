@@ -662,8 +662,9 @@ pub(crate) fn version_impl(app: &App, session: &str) -> u64 {
     crate::surfaces::files::code_pose_stamp(app, session).hash(&mut h);
     let active_comments = narrow_active_path(app, files, session).map(|path| {
         let server = app.comment_server_for_session(session);
+        let key = crate::line_comments::files_canonical_key(app, session, &path);
         let ver = app.kernel.slots.get(&crate::line_comments::LINE_COMMENTS).file_version_matching(
-            &server, session, crate::line_comments::Surface::Files, &path, crate::servers::runtime::same_peer_key,
+            &server, session, crate::line_comments::Surface::Files, &key, crate::servers::runtime::same_peer_key,
         );
         (path, server, ver)
     });
@@ -730,8 +731,9 @@ pub(crate) fn doc_version_impl(app: &App, session: &str, path: &str) -> u64 {
     }
     let server = app.comment_server_for_session(session);
     server.hash(&mut h);
+    let key = crate::line_comments::files_canonical_key(app, session, path);
     app.kernel.slots.get(&crate::line_comments::LINE_COMMENTS).file_version_matching(
-        &server, session, crate::line_comments::Surface::Files, path, crate::servers::runtime::same_peer_key,
+        &server, session, crate::line_comments::Surface::Files, &key, crate::servers::runtime::same_peer_key,
     ).hash(&mut h);
     h.finish()
 }
@@ -767,7 +769,7 @@ pub(crate) fn view_impl(app: &App, pal: &crate::palette::Pal, sid: &str, path: &
     let ws = ws_opt.unwrap_or_else(|| files.empty_session());
     let server = app.comment_server_for_session(sid);
     let notes: std::rc::Rc<dyn crate::code_view::notes::LineNotes<App>> =
-        crate::line_comments::host::Notes::new(server, sid, crate::line_comments::Surface::Files);
+        crate::line_comments::files_notes(app, sid, crate::line_comments::Surface::Files);
     col().key(format!("file-doc-{sid}-{path}")).w_full().grow(1.0).min_h(0.0).child(
         crate::files::viewer::code_area(app, pal, sid, ws, path, true, Some(notes)),
     )

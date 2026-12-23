@@ -135,6 +135,76 @@ pub fn display_names<'a>(roots: &'a [LocalRoot], reserved: &str) -> Vec<(String,
     out
 }
 
+/// One reference root a panel shows: its unique display name, its stable config alias, and its
+/// server-resolved absolute path.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PanelRoot {
+    pub display: String,
+    pub alias: String,
+    pub path: String,
+}
+
+/// The panel roots for `directory`: the catalog's local roots minus any nested inside another
+/// root or inside the main directory (regardless of catalog order — a worktree under another
+/// reference is excluded even when its name sorts first). Reference displays are unique against
+/// the main root's display name.
+pub fn panel_root_list(catalog: &ReferenceCatalog, directory: &str) -> Vec<PanelRoot> {
+    if directory.is_empty() {
+        return Vec::new();
+    }
+    let reserved = main_display(directory);
+    let key = |dir: &str| {
+        let trimmed = crate::path::trim(dir);
+        if crate::path::windows(trimmed) {
+            trimmed.replace('\\', "/").to_ascii_lowercase()
+        } else {
+            trimmed.to_owned()
+        }
+    };
+    let main_key = key(directory);
+    let roots = catalog.roots();
+    let keys: Vec<String> = roots.iter().map(|root| key(&root.path)).collect();
+    let inside = |child: &str, parent: &str| {
+        child == parent
+            || child
+                .strip_prefix(parent)
+                .is_some_and(|rest| rest.starts_with('/'))
+    };
+    let kept: Vec<LocalRoot> = roots
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| {
+            let child = &keys[*i];
+            if inside(child, &main_key) {
+                return false;
+            }
+            !roots.iter().enumerate().any(|(j, _)| {
+                if j == *i {
+                    return false;
+                }
+                let parent = &keys[j];
+                if parent == child {
+                    return j < *i;
+                }
+                inside(child, parent)
+            })
+        })
+        .map(|(_, root)| root.clone())
+        .collect();
+    display_names(&kept, &reserved)
+        .into_iter()
+        .map(|(name, root)| PanelRoot { display: name, alias: root.name.clone(), path: root.path.clone() })
+        .collect()
+}
+
+/// The panel roots for `directory` as `(display, dir)` pairs.
+pub fn panel_roots(catalog: &ReferenceCatalog, directory: &str) -> Vec<(String, String)> {
+    panel_root_list(catalog, directory)
+        .into_iter()
+        .map(|root| (root.display, root.path))
+        .collect()
+}
+
 /// The canonical panel path of a file under reference `alias`: `@<alias>/<rel>` (an empty `rel`
 /// names the root itself). Server aliases never contain `/`, whitespace, a backtick, or a comma
 /// (`validAlias`, config/plugin/reference.ts:54), so the first `/` after `@` always ends the

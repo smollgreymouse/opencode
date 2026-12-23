@@ -1,10 +1,13 @@
 export * as Reference from "./reference.js"
 
 import { makeLocationNode } from "@opencode/util/effect/app-node"
-import { Context, Effect, FiberHandle, Layer, Scope, Semaphore } from "effect"
+import { Context, Effect, FiberHandle, Layer, Scope, Semaphore, Stream } from "effect"
 import { Reference } from "@opencode/schema/reference"
 import { Global } from "@opencode/util/global"
 import { Bus } from "./bus.js"
+import { Location } from "./location.js"
+import { Project } from "./project.js"
+import { ProjectSchema } from "./project/schema.js"
 import { Repository } from "./repository.js"
 import { RepositoryCache } from "./repository-cache.js"
 import { AbsolutePath } from "./schema.js"
@@ -47,9 +50,29 @@ const layer = Layer.effect(
     const global = yield* Global.Service
     const bus = yield* Bus.Service
     const cache = yield* RepositoryCache.Service
+    const location = yield* Location.Service
+    const project = yield* Project.Service
     const scope = yield* Scope.Scope
-    const list = (data: Data = state.get()): Info[] =>
-      Array.from(data.sources).flatMap(([name, source]) => {
+    const projectID = location.project.id
+    let managedReferences: ReadonlyArray<ProjectSchema.ManagedReference> = yield* project.references(projectID)
+    const localSource = (reference: ProjectSchema.ManagedReference): Source =>
+      Reference.LocalSource.make({
+        type: "local",
+        path: AbsolutePath.make(reference.path),
+        ...(reference.description === undefined || reference.description === ""
+          ? {}
+          : { description: reference.description }),
+      })
+    // Managed project roots are the final overlay of every assembly: they win alias collisions and
+    // no transform (including plugin transforms that reload themselves) can remove or shadow them.
+    const applyManaged = (sources: Map<string, Source>): Map<string, Source> => {
+      if (managedReferences.length === 0) return sources
+      const merged = new Map(sources)
+      for (const reference of managedReferences) merged.set(reference.name, localSource(reference))
+      return merged
+    }
+    const list = (data?: Data): Info[] =>
+      Array.from(applyManaged((data ?? state.get()).sources)).flatMap(([name, source]) => {
         const info = {
           name,
           source,
@@ -112,8 +135,13 @@ const layer = Layer.effect(
       editor: (editor) => ({
         add: (name, source) => editor.sources.set(name, source),
         remove: (name) => editor.sources.delete(name),
-        list: () => Array.from(editor.sources),
-        get: (name) => editor.sources.get(name),
+        list: () => Array.from(applyManaged(editor.sources)),
+        get: (name) => {
+          const source = editor.sources.get(name)
+          if (source !== undefined) return source
+          const reference = managedReferences.find((item) => item.name === name)
+          return reference === undefined ? undefined : localSource(reference)
+        },
       }),
       notify: State.changes(list, () =>
         Effect.gen(function* () {
@@ -123,6 +151,15 @@ const layer = Layer.effect(
         }),
       ),
     })
+
+    yield* bus.subscribe(ProjectSchema.Event.Updated).pipe(
+      Stream.filter((event) => event.data.id === projectID),
+      Stream.runForEach((event) => {
+        managedReferences = event.data.experimental?.references ?? []
+        return state.reload()
+      }),
+      Effect.forkScoped({ startImmediately: true }),
+    )
 
     return Service.of({
       transform: state.transform,
@@ -137,5 +174,5 @@ const layer = Layer.effect(
 export const node = makeLocationNode({
   service: Service,
   layer,
-  deps: [Global.node, Bus.node, RepositoryCache.node],
+  deps: [Global.node, Bus.node, RepositoryCache.node, Location.node, Project.node],
 })

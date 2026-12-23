@@ -341,6 +341,11 @@ impl App {
         #[cfg(target_arch = "wasm32")]
         {
             let dir = self.session(self.active_session_id()?)?.directory.as_str();
+            let rel = match opencode_kit::references::parse_reference_path(rel) {
+                Some((root, rest)) if root == opencode_kit::references::main_display(dir) => rest,
+                Some(_) => return None,
+                None => rel,
+            };
             Some(if dir.is_empty() {
                 rel.to_owned()
             } else if rel.is_empty() {

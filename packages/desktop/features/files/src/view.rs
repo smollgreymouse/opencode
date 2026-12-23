@@ -292,6 +292,7 @@ fn render_tree_row(
     let glyph = (!is_dir).then(|| tree_icons::file(&node.name));
     let expanded = if is_dir { Some(tr.expanded.unwrap_or(false)) } else { None };
     let (pos, size) = ctx.sibling_pos.get(i).copied().unwrap_or((1, 1));
+    let strong = is_dir && tr.depth == 0 && tr.id.starts_with('@');
     let r = chrome::tree_row_in(
         ctx.pal,
         &node.name,
@@ -300,7 +301,7 @@ fn render_tree_row(
         glyph,
         active,
         chrome::PIERRE,
-        false,
+        strong,
     )
     .position_in_set(pos, size);
     let r = match status {
