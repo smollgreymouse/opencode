@@ -19,10 +19,6 @@ on:
         description: Explicit fork version override (empty = automatic from package.json + fork N)
         type: string
         default: ""
-      build_arm64:
-        description: Also build Linux arm64
-        type: boolean
-        default: true
   schedule:
     - cron: "0 */4 * * *"
 
@@ -47,7 +43,6 @@ jobs:
       tag: ${{ steps.prepare.outputs.tag }}
       sha: ${{ steps.prepare.outputs.sha }}
       sequence: ${{ steps.prepare.outputs.sequence }}
-      arm64: ${{ steps.prepare.outputs.arm64 }}
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
         with:
@@ -63,7 +58,6 @@ jobs:
           INPUT_SYNC: ${{ inputs.sync }}
           INPUT_UPSTREAM_REF: ${{ inputs.upstream_ref }}
           INPUT_VERSION: ${{ inputs.version }}
-          INPUT_BUILD_ARM64: ${{ inputs.build_arm64 }}
         run: |
           set -Eeuo pipefail
           git config user.name "github-actions[bot]"
@@ -154,7 +148,6 @@ jobs:
           echo "tag=${tag}" >> "$GITHUB_OUTPUT"
           echo "sha=${sha}" >> "$GITHUB_OUTPUT"
           echo "sequence=${sequence}" >> "$GITHUB_OUTPUT"
-          echo "arm64=${INPUT_BUILD_ARM64:-true}" >> "$GITHUB_OUTPUT"
           echo "should_release=true" >> "$GITHUB_OUTPUT"
           echo "Prepared ${version} (${tag}) at ${sha}"
 
@@ -235,7 +228,7 @@ jobs:
 
   desktop:
     needs: [prepare, cli]
-    if: ${{ needs.prepare.outputs.should_release == 'true' && (matrix.arch == 'x64' || needs.prepare.outputs.arm64 == 'true') }}
+    if: ${{ needs.prepare.outputs.should_release == 'true' }}
     strategy:
       fail-fast: false
       matrix:
