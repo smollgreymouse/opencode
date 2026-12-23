@@ -1,9 +1,10 @@
 //! A project's own settings (`settings/shell.tsx`'s `ProjectSettings`, `workspaces/project.tsx`):
 //! the rail's Back to projects over General, Worktrees and Extensions. General reads the
 //! project's avatar and name over its menu, then Project name (saved when the field loses
-//! focus), Icon (an image chosen or dropped, or the custom one taken off), Color (while no image
-//! is set), Auto-accept permissions (the default, On or Off for this project), Roots and the
-//! Worktree startup script; a save that fails says so under its field with Retry.
+//! focus), Icon (an image chosen or dropped, a pictogram, or the custom one taken off), Color
+//! (while no image or pictogram is set), Auto-accept permissions (the default, On or Off for
+//! this project), Roots and the Worktree startup script; a save that fails says so under its
+//! field with Retry.
 
 mod avatar;
 mod menu;
@@ -18,7 +19,7 @@ use opencode_i18n::t;
 use opencode_kit::model::{Project, project_meta};
 use opencode_kit::servers::ServerKey;
 use opencode_ui::focus::FocusExt;
-use opencode_ui::popup::PopupHost;
+use opencode_ui::popup::{Menu, PopupHost};
 use rune::{Color, Cursor, Drag, El, Icon, Phase, Shadow, Span, TextEdit, TextStyle, Tx, col, el, icon, rich, row, text};
 use rune_theme_opencode::icons as ic;
 use serde_json::{Value, json};
@@ -314,6 +315,7 @@ trait ProjectHost: 'static + Sized {
     fn startup_edit(host: &mut Self) -> Option<&mut TextEdit>;
     fn options_btn(host: &Self, p: &Pal, x: &Project, key: &str, size: f32) -> El;
     fn roots_opt(host: &Self, p: &Pal) -> El;
+    fn popup_pick(host: &mut Self, menu: Menu, anchor: String, tx: &mut Tx, pick: Box<dyn FnOnce(&mut dyn SettingsHost, Option<&str>, &mut Tx)>);
     fn select_opt(host: &Self, p: &Pal, key: &str, label: &str, options: Vec<(String, String)>, current: &str, pick: fn(&mut dyn SettingsHost, &str, &mut Tx)) -> El;
 }
 
@@ -325,6 +327,9 @@ impl<H: SettingsHost + PopupHost + 'static> ProjectHost for H {
     fn startup_edit(host: &mut Self) -> Option<&mut TextEdit> { Some(&mut host.settings_pages_mut().project.startup) }
     fn options_btn(host: &Self, p: &Pal, x: &Project, key: &str, size: f32) -> El { options(host, p, x, key, size) }
     fn roots_opt(host: &Self, p: &Pal) -> El { roots::section(host, p) }
+    fn popup_pick(host: &mut Self, menu: Menu, anchor: String, tx: &mut Tx, pick: Box<dyn FnOnce(&mut dyn SettingsHost, Option<&str>, &mut Tx)>) {
+        opencode_ui::popup::open_drawn(host, menu, anchor, tx, move |s, picked, tx| pick(s, picked, tx));
+    }
     fn select_opt(host: &Self, p: &Pal, key: &str, label: &str, options: Vec<(String, String)>, current: &str, pick: fn(&mut dyn SettingsHost, &str, &mut Tx)) -> El {
         select(host, p, key, label, options, current, pick)
     }
@@ -338,6 +343,7 @@ impl<H: 'static> ProjectHost for H {
     fn startup_edit(host: &mut Self) -> Option<&mut TextEdit> { split_bridge::project_startup_field_mut(host) }
     fn options_btn(host: &Self, p: &Pal, x: &Project, key: &str, size: f32) -> El { menu::options_with_any(host, p, x, key, size, false) }
     fn roots_opt(_host: &Self, _p: &Pal) -> El { el() }
+    fn popup_pick(_host: &mut Self, _menu: Menu, _anchor: String, _tx: &mut Tx, _pick: Box<dyn FnOnce(&mut dyn SettingsHost, Option<&str>, &mut Tx)>) {}
     fn select_opt(host: &Self, p: &Pal, key: &str, label: &str, options: Vec<(String, String)>, current: &str, pick: fn(&mut dyn SettingsHost, &str, &mut Tx)) -> El {
         split_bridge::select(host, p, key, label, options, current, pick)
     }
@@ -391,7 +397,7 @@ fn general<H: ProjectHost>(s: &H, p: &Pal, x: &Project) -> El {
             options: <H as ProjectHost>::options_btn(s, p, x, "settings-project-options", 28.0),
             name_field,
             icon_btn: avatar::icon_button::<H>(host, p, x),
-            color_picker: x.icon.override_url.is_empty().then(|| avatar::colors::<H>(p, x)),
+            color_picker: (x.icon.override_url.is_empty() || avatar::has_symbol(x)).then(|| avatar::colors::<H>(p, x)),
             auto_accept: auto_accept(s, host, p, x),
             roots: <H as ProjectHost>::roots_opt(s, p),
             startup: startup::<H>(host, p),
