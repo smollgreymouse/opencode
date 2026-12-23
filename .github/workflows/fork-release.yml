@@ -1,0 +1,433 @@
+name: Fork Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      sync:
+        description: What to sync into fork-release before building
+        type: choice
+        options:
+          - none
+          - upstream-release-tag
+          - upstream-ref
+        default: none
+      upstream_ref:
+        description: Upstream ref used when sync=upstream-ref (branch or tag)
+        type: string
+        default: dev
+      version:
+        description: Explicit fork version override (empty = automatic from package.json + fork N)
+        type: string
+        default: ""
+      build_arm64:
+        description: Also build Linux arm64
+        type: boolean
+        default: true
+  schedule:
+    - cron: "0 */4 * * *"
+
+permissions:
+  contents: write
+  issues: write
+
+concurrency:
+  group: fork-release
+  cancel-in-progress: false
+
+env:
+  UPSTREAM_REPO: anomalyco/opencode
+  FORK_BRANCH: fork-release
+
+jobs:
+  prepare:
+    runs-on: ubuntu-24.04
+    outputs:
+      should_release: ${{ steps.prepare.outputs.should_release }}
+      version: ${{ steps.prepare.outputs.version }}
+      tag: ${{ steps.prepare.outputs.tag }}
+      sha: ${{ steps.prepare.outputs.sha }}
+      sequence: ${{ steps.prepare.outputs.sequence }}
+      arm64: ${{ steps.prepare.outputs.arm64 }}
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          ref: ${{ env.FORK_BRANCH }}
+          fetch-depth: 0
+          persist-credentials: true
+
+      - name: Sync upstream and feature branches, compute version
+        id: prepare
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_SYNC: ${{ inputs.sync }}
+          INPUT_UPSTREAM_REF: ${{ inputs.upstream_ref }}
+          INPUT_VERSION: ${{ inputs.version }}
+          INPUT_BUILD_ARM64: ${{ inputs.build_arm64 }}
+        run: |
+          set -Eeuo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git remote add upstream "https://github.com/${UPSTREAM_REPO}.git" 2>/dev/null || true
+          git fetch origin --tags --force
+
+          report_conflict() {
+            local what="$1"
+            gh issue create --repo "$GITHUB_REPOSITORY" \
+              --title "Fork release sync conflict: ${what}" \
+              --body "Automatic sync failed while merging ${what} into ${FORK_BRANCH}. Resolve the conflict manually and re-run the Fork Release workflow." \
+              >/dev/null || true
+          }
+
+          should_release=true
+          sync_mode="${INPUT_SYNC:-none}"
+
+          if [ "$GITHUB_EVENT_NAME" = "schedule" ]; then
+            tag=$(gh api "repos/${UPSTREAM_REPO}/releases/latest" --jq '.tag_name')
+            case "$tag" in
+              v[0-9]*.[0-9]*.[0-9]*) ;;
+              *) echo "::error::Unexpected upstream release tag: $tag"; exit 1 ;;
+            esac
+            base="${tag#v}"
+            if git tag -l "v${base}-fork.*" | grep -q .; then
+              echo "Upstream release ${tag} already has a fork release; nothing to do."
+              should_release=false
+            else
+              git fetch upstream tag "$tag"
+              git merge --no-ff --no-edit "$tag" || { report_conflict "upstream tag ${tag}"; exit 1; }
+            fi
+          elif [ "$sync_mode" = "upstream-release-tag" ]; then
+            tag=$(gh api "repos/${UPSTREAM_REPO}/releases/latest" --jq '.tag_name')
+            git fetch upstream tag "$tag"
+            git merge --no-ff --no-edit "$tag" || { report_conflict "upstream tag ${tag}"; exit 1; }
+          elif [ "$sync_mode" = "upstream-ref" ]; then
+            git fetch upstream "$INPUT_UPSTREAM_REF"
+            git merge --no-ff --no-edit FETCH_HEAD || { report_conflict "upstream ref ${INPUT_UPSTREAM_REF}"; exit 1; }
+          fi
+
+          git fetch origin \
+            "refs/heads/multiroot-review:refs/remotes/origin/multiroot-review" \
+            "refs/heads/multiroot-files:refs/remotes/origin/multiroot-files" \
+            "refs/heads/worktree-roots:refs/remotes/origin/worktree-roots" \
+            "refs/heads/desktop-project-groups:refs/remotes/origin/desktop-project-groups"
+          for branch in multiroot-review multiroot-files worktree-roots desktop-project-groups; do
+            git merge --no-ff --no-edit "origin/${branch}" || { report_conflict "feature branch ${branch}"; exit 1; }
+          done
+
+          if [ "$should_release" != true ]; then
+            echo "should_release=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          if [ "$(git rev-parse HEAD)" != "$(git rev-parse "origin/${FORK_BRANCH}")" ]; then
+            git push origin "HEAD:refs/heads/${FORK_BRANCH}"
+          fi
+
+          base=$(python3 -c 'import json; print(json.load(open("package.json"))["version"])')
+          case "$base" in
+            [0-9]*.[0-9]*.[0-9]*) ;;
+            *) echo "::error::Unexpected package.json version: $base"; exit 1 ;;
+          esac
+          if [ -n "${INPUT_VERSION:-}" ]; then
+            version="$INPUT_VERSION"
+          else
+            max=0
+            for t in $(git tag -l "v${base}-fork.*"); do
+              n="${t##*.}"
+              if [[ "$n" =~ ^[0-9]+$ ]] && [ "$n" -gt "$max" ]; then max="$n"; fi
+            done
+            n=$((max + 1))
+            version="${base}-fork.${n}"
+          fi
+          case "$version" in
+            "${base}-fork."[0-9]*) ;;
+            *) echo "::error::Version ${version} is not ${base}-fork.<n>"; exit 1 ;;
+          esac
+          tag="v${version}"
+          sha=$(git rev-parse HEAD)
+          if git rev-parse -q --verify "refs/tags/${tag}" >/dev/null; then
+            echo "::error::Tag ${tag} already exists"
+            exit 1
+          fi
+          sequence="${version##*.}"
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+          echo "tag=${tag}" >> "$GITHUB_OUTPUT"
+          echo "sha=${sha}" >> "$GITHUB_OUTPUT"
+          echo "sequence=${sequence}" >> "$GITHUB_OUTPUT"
+          echo "arm64=${INPUT_BUILD_ARM64:-true}" >> "$GITHUB_OUTPUT"
+          echo "should_release=true" >> "$GITHUB_OUTPUT"
+          echo "Prepared ${version} (${tag}) at ${sha}"
+
+  cli:
+    needs: prepare
+    if: ${{ needs.prepare.outputs.should_release == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      OPENCODE_VERSION: ${{ needs.prepare.outputs.version }}
+      OPENCODE_CHANNEL: latest
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          ref: ${{ needs.prepare.outputs.sha }}
+          persist-credentials: false
+
+      - uses: ./.github/actions/setup-bun
+        with:
+          bun-version: 1.4.4
+          cache: "false"
+
+      - name: Install Rust wasm target
+        working-directory: packages/desktop
+        shell: bash
+        run: |
+          rustup toolchain install
+          rustup target add wasm32-unknown-unknown
+
+      - name: Read wasm-bindgen version
+        id: bindgen
+        working-directory: packages/desktop
+        shell: bash
+        run: echo "version=$(grep -A1 '^name = "wasm-bindgen"$' Cargo.lock | sed -n 's/^version = "\(.*\)"/\1/p')" >> "$GITHUB_OUTPUT"
+
+      - name: Install wasm-bindgen-cli
+        working-directory: packages/desktop
+        shell: bash
+        env:
+          WASM_BINDGEN_VERSION: ${{ steps.bindgen.outputs.version }}
+        run: cargo install wasm-bindgen-cli --version "$WASM_BINDGEN_VERSION" --locked --force
+
+      - name: Build Rune Web
+        working-directory: packages/desktop
+        shell: pwsh
+        env:
+          CARGO_INCREMENTAL: "0"
+          OPENCODE_WEB_FAST: "0"
+        run: scripts/web.ps1 -NoServe -Out "$env:RUNNER_TEMP/web"
+
+      - name: Build fork CLI for Linux x64 and arm64
+        working-directory: packages/cli
+        shell: bash
+        env:
+          BUN_COMPILE_RELEASE: bun-v1.4.4
+          OPENCODE_WEB_DIR: ${{ runner.temp }}/web
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -Eeuo pipefail
+          mkdir -p "$RUNNER_TEMP/cli-out/linux-x64" "$RUNNER_TEMP/cli-out/linux-arm64"
+          OPENCODE_TARGET=linux-x64-baseline bun run build -- --outdir="$RUNNER_TEMP/build-x64"
+          cp "$RUNNER_TEMP/build-x64/cli-linux-x64-baseline/bin/opencode" "$RUNNER_TEMP/cli-out/linux-x64/opencode"
+          "$RUNNER_TEMP/cli-out/linux-x64/opencode" --version
+          OPENCODE_TARGET=linux-arm64 bun run build -- --outdir="$RUNNER_TEMP/build-arm64"
+          cp "$RUNNER_TEMP/build-arm64/cli-linux-arm64/bin/opencode" "$RUNNER_TEMP/cli-out/linux-arm64/opencode"
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: cli-linux-x64
+          path: ${{ runner.temp }}/cli-out/linux-x64
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: cli-linux-arm64
+          path: ${{ runner.temp }}/cli-out/linux-arm64
+          if-no-files-found: error
+
+  desktop:
+    needs: [prepare, cli]
+    if: ${{ needs.prepare.outputs.should_release == 'true' && (matrix.arch == 'x64' || needs.prepare.outputs.arm64 == 'true') }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 300
+    env:
+      OPENCODE_VERSION: ${{ needs.prepare.outputs.version }}
+      OPENCODE_CHANNEL: latest
+      OPENCODE_RUNE_VERSION: ${{ needs.prepare.outputs.version }}
+      OPENCODE_RUNE_BUILD_CHANNEL: stable
+      OPENCODE_RUNE_UPDATE_GITHUB_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          ref: ${{ needs.prepare.outputs.sha }}
+          persist-credentials: false
+
+      - uses: ./.github/actions/setup-bun
+        with:
+          bun-version: 1.4.4
+          cache: "false"
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: cli-linux-${{ matrix.arch }}
+          path: ${{ runner.temp }}/cli
+
+      - name: Install Rust toolchain
+        working-directory: packages/desktop
+        shell: bash
+        run: rustup toolchain install
+
+      - name: Install Linux build dependencies
+        shell: bash
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang cmake pkg-config nasm binutils zstd jq \
+            libfontconfig1-dev libxkbcommon-dev libwayland-dev libx11-dev libxcb1-dev libdbus-1-dev libudev-dev libssl-dev rpm squashfs-tools
+          bash packages/desktop/scripts/setup-linux-zig-cc.sh --glibc 2.31 --mode desktop
+
+      - name: Build and package Linux desktop with fork CLI
+        working-directory: packages/desktop
+        shell: bash
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          set -Eeuo pipefail
+          pins=$(RESOLVE_BROWSER=true RESOLVE_CEF=true RESOLVE_OFFICE=true bash ../../.github/release/engine-feed.sh --resolve-linux-pins "$ARCH")
+          b_sha=$(sed -n 's/^browser_wrapper_sha256=//p' <<< "$pins")
+          c_sha=$(sed -n 's/^browser_cef_sha256=//p' <<< "$pins")
+          o_sha=$(sed -n 's/^office_sha256=//p' <<< "$pins")
+          for h in "$b_sha" "$c_sha" "$o_sha"; do
+            [[ "$h" =~ ^[0-9a-f]{64}$ ]] || { echo "::error::Invalid Linux engine pin: $h"; exit 1; }
+          done
+          export OPENCODE_BROWSER_ENGINE_TRUST="sha256:$b_sha"
+          export OPENCODE_BROWSER_CEF_TRUST="sha256:$c_sha"
+          export OPENCODE_OFFICE_ENGINE_TRUST="sha256:$o_sha"
+
+          apps/desktop/scripts/set-crate-version.sh "$PWD" "$OPENCODE_RUNE_VERSION"
+          PROFILE=release-thin
+          cargo build --locked -p opencode-desktop --profile "$PROFILE"
+
+          mkdir -p "$RUNNER_TEMP/raw" "$RUNNER_TEMP/out"
+          export OPENCODE_RUNE_CLI_BIN="$RUNNER_TEMP/cli/opencode"
+          export OPENCODE_CLI_VERSION="$OPENCODE_RUNE_VERSION"
+          OPENCODE_RUNE_MAX_GLIBC=2.31 OPENCODE_LINUX_REQUIRE_ZST=1 \
+            bash apps/desktop/scripts/package-linux.sh "target/$PROFILE/opencode-desktop" "$RUNNER_TEMP/raw"
+
+          stem="$RUNNER_TEMP/raw/OpenCode-Rune-$OPENCODE_RUNE_VERSION-linux-$ARCH"
+          if [ "$ARCH" = x64 ]; then
+            mv "$stem.AppImage" "$RUNNER_TEMP/out/opencode-desktop-linux-x86_64.AppImage"
+            mv "$stem.deb" "$RUNNER_TEMP/out/opencode-desktop-linux-amd64.deb"
+            mv "$stem.rpm" "$RUNNER_TEMP/out/opencode-desktop-linux-x86_64.rpm"
+            mv "$stem.tar.zst" "$RUNNER_TEMP/out/opencode-desktop-linux-x86_64.tar.zst"
+          else
+            mv "$stem.AppImage" "$RUNNER_TEMP/out/opencode-desktop-linux-arm64.AppImage"
+            mv "$stem.deb" "$RUNNER_TEMP/out/opencode-desktop-linux-arm64.deb"
+            mv "$stem.rpm" "$RUNNER_TEMP/out/opencode-desktop-linux-aarch64.rpm"
+            mv "$stem.tar.zst" "$RUNNER_TEMP/out/opencode-desktop-linux-arm64.tar.zst"
+          fi
+
+          if [ "$ARCH" = x64 ]; then deb="$RUNNER_TEMP/out/opencode-desktop-linux-amd64.deb"; else deb="$RUNNER_TEMP/out/opencode-desktop-linux-arm64.deb"; fi
+          rpm_path=$(ls "$RUNNER_TEMP/out"/*.rpm)
+          base="${OPENCODE_RUNE_VERSION%-fork.*}"
+          deb_version=$(dpkg-deb --field "$deb" Version)
+          rpm_version=$(rpm -qp --qf '%{VERSION}' "$rpm_path")
+          dpkg --compare-versions "$deb_version" gt "$base" || { echo "::error::Package version $deb_version is not newer than $base"; exit 1; }
+          python3 - "$rpm_version" "$base" <<'PY'
+          import sys
+          def rpm_cmp(a, b):
+              def parts(s):
+                  out = []
+                  for part in s.replace('+', '.').replace('~', '~.').split('.'):
+                      if not part:
+                          continue
+                      out.append((1, int(part)) if part.isdigit() else (0, part))
+                  return out
+              return (parts(a) > parts(b)) - (parts(a) < parts(b))
+          if rpm_cmp(sys.argv[1], sys.argv[2]) <= 0:
+              raise SystemExit(f"rpm version {sys.argv[1]} is not newer than {sys.argv[2]}")
+          PY
+          echo "Package versions OK: deb=${deb_version} rpm=${rpm_version} > upstream=${base}"
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: desktop-linux-${{ matrix.arch }}
+          path: ${{ runner.temp }}/out
+          if-no-files-found: error
+
+  release:
+    needs: [prepare, desktop]
+    if: ${{ needs.prepare.outputs.should_release == 'true' }}
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: desktop-linux-*
+          path: ${{ runner.temp }}/dist
+          merge-multiple: true
+
+      - name: Build latest.json and publish fork release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          SHA: ${{ needs.prepare.outputs.sha }}
+          SEQUENCE: ${{ needs.prepare.outputs.sequence }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -Eeuo pipefail
+          dist="$RUNNER_TEMP/dist"
+          python3 - "$dist" "$VERSION" "$TAG" "$REPO" "$SEQUENCE" <<'PY'
+          import hashlib, json, os, sys
+          dist, version, tag, repo, sequence = sys.argv[1:6]
+          files = {
+              "x64": {
+                  "appimage": "opencode-desktop-linux-x86_64.AppImage",
+                  "deb": "opencode-desktop-linux-amd64.deb",
+                  "rpm": "opencode-desktop-linux-x86_64.rpm",
+                  "zst": "opencode-desktop-linux-x86_64.tar.zst",
+              },
+              "arm64": {
+                  "appimage": "opencode-desktop-linux-arm64.AppImage",
+                  "deb": "opencode-desktop-linux-arm64.deb",
+                  "rpm": "opencode-desktop-linux-aarch64.rpm",
+                  "zst": "opencode-desktop-linux-arm64.tar.zst",
+              },
+          }
+          base = f"https://github.com/{repo}/releases/download/{tag}"
+          targets = {}
+          for arch, entries in files.items():
+              arch_keys = ("x64", "x86_64") if arch == "x64" else ("arm64", "aarch64")
+              for kind, name in entries.items():
+                  path = os.path.join(dist, name)
+                  if not os.path.isfile(path):
+                      continue
+                  data = open(path, "rb").read()
+                  target = {
+                      "url": f"{base}/{name}",
+                      "size": len(data),
+                      "sha256": hashlib.sha256(data).hexdigest(),
+                  }
+                  for arch_key in arch_keys:
+                      targets[f"linux-{arch_key}-{kind}"] = target
+          if not targets:
+              raise SystemExit("no desktop artifacts found")
+          manifest = {
+              "schema": 1,
+              "app": "opencode",
+              "artifact": "desktop-rune",
+              "channel": "stable",
+              "sequence": int(sequence),
+              "release": {
+                  "version": version,
+                  "rollout_percent": 100,
+                  "required": False,
+                  "notes": f"Fork release {version}",
+                  "targets": targets,
+              },
+          }
+          with open(os.path.join(dist, "latest.json"), "w", encoding="utf-8") as f:
+              json.dump(manifest, f, indent=2)
+              f.write("\n")
+          print(json.dumps(manifest, indent=2))
+          PY
+          gh release create "$TAG" --repo "$REPO" --target "$SHA" \
+            --title "v${VERSION} (fork)" --notes "Fork release ${VERSION}" --draft
+          gh release upload "$TAG" "$dist"/opencode-desktop-linux-* "$dist/latest.json" --repo "$REPO" --clobber
+          gh release edit "$TAG" --repo "$REPO" --draft=false --latest
