@@ -111,12 +111,12 @@ const layer = Layer.effect(
         Effect.orElseSucceed(() => [] as string[]),
       )
 
-    const historyFor = (rows: StoredRow[], rootID: string, selected: string, allowed: Set<string>) =>
+    const historyFor = (rows: StoredRow[], rootIDs: string[], selected: string, allowed: Set<string>) =>
       Effect.gen(function* () {
         const seen = new Set<string>()
         const entries: Array<{ directory: AbsolutePath; selected: boolean; lastSeen: number }> = []
         for (const row of rows) {
-          if (row.root_id !== rootID) continue
+          if (!rootIDs.includes(row.root_id)) continue
           const key = normalize(row.directory)
           if (seen.has(key) || !allowed.has(key)) continue
           seen.add(key)
@@ -143,26 +143,62 @@ const layer = Layer.effect(
     const compute = (session: SessionInfo) =>
       Effect.gen(function* () {
         const rows = yield* rowsFor(session.id)
-        const roots: Array<{ info: SessionRoot.Info; allowed: Set<string>; canonical: string; configured: string }> = []
+        const localRefs = (yield* references.list())
+          .filter((reference) => reference.source.type === "local" && reference.hidden !== true)
+          .toSorted((left, right) => left.name.localeCompare(right.name))
         const baseCanonical = normalize(location.project.canonical)
+        const resolvedRefs = yield* Effect.forEach(localRefs, (reference) =>
+          Effect.gen(function* () {
+            const configured = AbsolutePath.make(reference.path)
+            const key = normalize(configured)
+            const resolved = yield* projects.resolve(configured).pipe(Effect.orElseSucceed(() => undefined))
+            const canonical = normalize(resolved?.canonical ?? configured)
+            return {
+              reference,
+              configured: key,
+              resolved,
+              canonical,
+              identity: canonical === baseCanonical ? "main" : `canonical:${canonical}`,
+            }
+          }),
+        )
+        const groups = new Map<string, typeof resolvedRefs>()
+        for (const ref of resolvedRefs) {
+          const list = groups.get(ref.identity)
+          if (list) list.push(ref)
+          else groups.set(ref.identity, [ref])
+        }
+        const mainRefs = groups.get("main") ?? []
+        groups.delete("main")
+        const configuredOf = (refs: typeof resolvedRefs, fallback: string) =>
+          Array.from(new Set([...refs.map((ref) => ref.configured), fallback].map((value) => normalize(value))))
+
+        const roots: Array<{
+          info: SessionRoot.Info
+          allowed: Set<string>
+          canonical: string
+          configured: string[]
+        }> = []
         const mainSelected = session.location.directory
         const mainAllowed = new Set<string>([
           baseCanonical,
           normalize(mainSelected),
           ...(yield* worktreesOf(location.project.id)),
+          ...mainRefs.map((ref) => ref.configured),
         ])
         const mainWorktree = normalize(mainSelected) === baseCanonical ? "main" : path.basename(normalize(mainSelected))
-        const mainHistory = yield* historyFor(rows, "main", mainSelected, mainAllowed)
+        const mainHistory = yield* historyFor(rows, ["main"], mainSelected, mainAllowed)
         roots.push({
           allowed: mainAllowed,
           canonical: baseCanonical,
-          configured: baseCanonical,
+          configured: configuredOf(mainRefs, baseCanonical),
           info: {
             rootID: "main",
             rootKey: "main",
             kind: "main",
-            aliases: [],
+            aliases: mainRefs.map((ref) => ref.reference.name),
             configuredDirectory: AbsolutePath.make(location.project.canonical),
+            configuredDirectories: configuredOf(mainRefs, baseCanonical).map((dir) => AbsolutePath.make(dir)),
             baseDirectory: AbsolutePath.make(location.project.canonical),
             directory: AbsolutePath.make(mainSelected),
             projectID: location.project.id,
@@ -174,67 +210,57 @@ const layer = Layer.effect(
           },
         })
 
-        const localRefs = (yield* references.list())
-          .filter((reference) => reference.source.type === "local" && reference.hidden !== true)
-          .toSorted((left, right) => left.name.localeCompare(right.name))
-        const grouped = new Map<string, { configured: AbsolutePath; aliases: string[] }>()
-        for (const reference of localRefs) {
-          const configured = AbsolutePath.make(reference.path)
-          const key = normalize(configured)
-          const existing = grouped.get(key)
-          if (existing) {
-            if (!existing.aliases.includes(reference.name)) existing.aliases.push(reference.name)
-          } else {
-            grouped.set(key, { configured, aliases: [reference.name] })
-          }
-        }
         const usedDisplays = new Set<string>([mainDisplay(location.project.canonical)])
-        for (const entry of grouped.values()) {
-          const configured = entry.configured
-          const key = normalize(configured)
-          const resolved = yield* projects
-            .resolve(configured)
-            .pipe(Effect.orElseSucceed(() => undefined))
-          const canonical = normalize(resolved?.canonical ?? configured)
+        for (const refs of groups.values()) {
+          const first = refs[0]!
+          const configured = first.configured
+          const canonical = first.canonical
+          const resolved = first.resolved
           const projectID = resolved?.id ?? ""
+          const legacyRootIDs = refs.map((ref) => rootKeyFor(ref.configured))
+          const rootID = rootKeyFor(canonical)
+          const rootKey = rootID
           const allowed = new Set<string>([
-            key,
+            configured,
             canonical,
+            ...refs.map((ref) => ref.configured),
+            ...refs.map((ref) => ref.canonical),
             ...(projectID ? yield* worktreesOf(projectID) : []),
           ])
-          const stored = rows.find((row) => row.root_id === rootKeyFor(configured) && row.selected)
-          const configuredCanonical = AbsolutePath.make(canonical)
+          const stored = rows.find(
+            (row) => (row.root_id === rootID || legacyRootIDs.includes(row.root_id)) && row.selected,
+          )
           let selected = stored?.directory ?? configured
           if (!allowed.has(normalize(selected)) || !(yield* alive(selected))) {
             selected = (yield* alive(configured))
               ? configured
-              : (yield* alive(configuredCanonical))
-                ? configuredCanonical
+              : (yield* alive(canonical))
+                ? canonical
                 : configured
           }
-          const rootID = rootKeyFor(configured)
-          const rootKey = rootKeyFor(configured)
-          const preferred = path.basename(key) || entry.aliases[0] || "root"
+          const aliases = refs.map((ref) => ref.reference.name)
+          const preferred = path.basename(canonical) || aliases[0] || "root"
           let display = preferred
-          if (usedDisplays.has(display)) display = entry.aliases[0] || preferred
+          if (usedDisplays.has(display)) display = aliases[0] || preferred
           if (usedDisplays.has(display)) {
             let n = 2
             while (usedDisplays.has(`${preferred}-${n}`)) n++
             display = `${preferred}-${n}`
           }
           usedDisplays.add(display)
-          const history = yield* historyFor(rows, rootID, selected, allowed)
+          const history = yield* historyFor(rows, [rootID, ...legacyRootIDs], selected, allowed)
           const selectedName = normalize(selected) === canonical ? "main" : path.basename(normalize(selected))
           roots.push({
             allowed,
             canonical,
-            configured: key,
+            configured: configuredOf(refs, canonical),
             info: {
               rootID,
               rootKey,
               kind: "reference",
-              aliases: entry.aliases,
-              configuredDirectory: configured,
+              aliases,
+              configuredDirectory: AbsolutePath.make(configured),
+              configuredDirectories: configuredOf(refs, canonical).map((dir) => AbsolutePath.make(dir)),
               baseDirectory: AbsolutePath.make(resolved?.canonical ?? configured),
               directory: AbsolutePath.make(selected),
               projectID: resolved?.id ?? Project.ID.make(projectID || ""),
@@ -355,6 +381,7 @@ const layer = Layer.effect(
               root.rootKey === selector ||
               root.aliases.includes(selector) ||
               normalize(root.configuredDirectory) === normalized ||
+              root.configuredDirectories?.some((dir) => normalize(dir) === normalized) ||
               normalize(root.baseDirectory) === normalized ||
               normalize(root.directory) === normalized ||
               (selector === "main" && root.kind === "main"),
@@ -384,11 +411,13 @@ const layer = Layer.effect(
             }))
           const session = yield* sessionOf(sessionID)
           const computed = yield* compute(session)
-          const map = new Map(
-            computed.roots
-              .filter((item) => item.info.kind === "reference")
-              .map((item) => [normalize(item.info.configuredDirectory), item.info.directory]),
-          )
+          const map = new Map<string, string>()
+          for (const item of computed.roots) {
+            for (const dir of [item.info.configuredDirectory, ...(item.info.configuredDirectories ?? [])]) {
+              map.set(normalize(dir), item.info.directory)
+            }
+            for (const dir of item.configured) map.set(dir, item.info.directory)
+          }
           return list.map((reference) => ({
             name: reference.name,
             path: reference.source.type === "local" ? (map.get(normalize(reference.path)) ?? reference.path) : reference.path,

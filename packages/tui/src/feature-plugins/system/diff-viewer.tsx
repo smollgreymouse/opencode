@@ -65,14 +65,30 @@ export type DiffFile = {
   readonly status: "added" | "deleted" | "modified"
 }
 
-const normalizeDiffs = (diffs: readonly FileDiffInfo[]): DiffFile[] =>
-  diffs.map((item) => ({
+const normalizeDiffs = (
+  diff:
+    | readonly FileDiffInfo[]
+    | {
+        readonly files: readonly FileDiffInfo[]
+        readonly roots?: readonly { readonly display: string; readonly files: readonly FileDiffInfo[] }[]
+      },
+): DiffFile[] => {
+  const files = "files" in diff
+    ? [
+        ...diff.files,
+        ...(diff.roots ?? []).flatMap((root) =>
+          root.files.map((item) => ({ ...item, file: `@${root.display}/${item.file}` })),
+        ),
+      ]
+    : diff
+  return files.map((item) => ({
     file: item.file,
     patch: item.patch,
     additions: item.additions,
     deletions: item.deletions,
     status: item.status,
   }))
+}
 
 function storedView(value: unknown): DiffView | undefined {
   if (value === "split" || value === "unified") return value

@@ -49,6 +49,8 @@ export const registry = {
     "Turn /btw into side threads: each question forks the session's current context into a thread you can follow up in, that can read, search and browse, blocks edit tools (shell follows the session's rules), can hand work to the main session, and stays listed under its session.",
   worktree_roots:
     "Select per-root worktree directories in the desktop Files and Review panels, keep root selections per session, and let the agent switch extra roots with the root_switch tool.",
+  turn_diff_extra_roots:
+    "Include changes from every session root and worktree in Last Turn review diffs.",
 } as const satisfies Record<string, string>
 export type Key = keyof typeof registry
 
@@ -59,6 +61,7 @@ export const ui: readonly Key[] = [
   "sidebar_multi_select",
   "side_threads",
   "worktree_roots",
+  "turn_diff_extra_roots",
 ]
 
 export const optInOnly: ReadonlySet<Key> = new Set(["todo", "model_speeds"])

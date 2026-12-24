@@ -307,14 +307,27 @@ pub fn annotation_doc_path(
 }
 
 /// Resolves an internal review path to the `(directory, server-relative path)` a host server
-/// read needs: `@main/rel` → the session directory + `rel`; `@ref/rel` → the reference root's
-/// path + `rel`; a bare path (Turn mode) → the session directory + the path. `None` when the
-/// path names a root the catalog does not know.
+/// read needs: a root prefix recorded for the fetched review (main, reference, or Turn worktree)
+/// wins; otherwise `@main/rel` → the session directory + `rel`, `@ref/rel` → the catalog
+/// reference root's path + `rel`, and a bare path → the session directory + the path.
 pub(crate) fn review_read_target(
     catalog: &opencode_kit::references::ReferenceCatalog,
     directory: &str,
+    root_dirs: &[(String, String)],
     path: &str,
 ) -> Option<(String, String)> {
+    if let Some(rest) = path.strip_prefix('@')
+        && let Some((key, dir)) = root_dirs
+            .iter()
+            .filter(|(key, _)| {
+                !key.is_empty()
+                    && (rest == key || rest.strip_prefix(key.as_str()).is_some_and(|tail| tail.starts_with('/')))
+            })
+            .max_by_key(|(key, _)| key.len())
+    {
+        let rel = rest.strip_prefix(key.as_str()).unwrap_or("").strip_prefix('/').unwrap_or("");
+        return Some((dir.clone(), rel.to_owned()));
+    }
     let Some((root, rel)) = opencode_kit::references::parse_reference_path(path) else {
         return Some((directory.to_owned(), path.to_owned()));
     };
@@ -406,12 +419,13 @@ pub struct CachedReview {
     pub no_git: bool,
     pub branch_current: Option<String>,
     pub branch_default: Option<String>,
+    pub root_dirs: Vec<(String, String)>,
     pub seq: u64,
 }
 
 impl CachedReview {
     pub(crate) fn into_send(self) -> impl Send + 'static {
-        (into_send_files(self.files), self.meta, self.listed, self.folders, self.branch_current, self.branch_default)
+        (into_send_files(self.files), self.meta, self.listed, self.folders, self.branch_current, self.branch_default, self.root_dirs)
     }
     pub(crate) fn drop_heavy_off_ui(self) { drop_off_ui(self.into_send()); }
 }

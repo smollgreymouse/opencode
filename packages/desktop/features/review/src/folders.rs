@@ -217,7 +217,13 @@ pub fn expand_folder(host: &mut dyn ReviewHost, sid: &str, path: &str, open: boo
         && live_base.is_some())
     .then(|| {
         let directory = host.session_directory(sid)?;
-        let (root, rel) = crate::review_read_target(&host.review().refs, &directory, path)?;
+        let root_dirs = host
+            .review()
+            .sessions
+            .get(sid)
+            .map(|sr| sr.root_dirs.clone())
+            .unwrap_or_default();
+        let (root, rel) = crate::review_read_target(&host.review().refs, &directory, &root_dirs, path)?;
         join_untracked_subdir(&root, &rel)
     })
     .flatten();

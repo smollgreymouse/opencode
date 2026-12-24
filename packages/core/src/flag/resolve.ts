@@ -19,7 +19,9 @@ export const Overrides = Context.Reference<string | undefined>("@opencode/Flag/O
 })
 
 // Any other channel, such as a release or a branch preview build, keeps flags off so none turns on by accident.
+// Fork releases ship worktree_roots enabled by default; explicit config/OPENCODE_FLAGS still override it.
 const onByDefault = (channel: string) => channel === "local" || channel === "dev"
+const defaultOnKeys = new Set<string>(["worktree_roots", "turn_diff_extra_roots"])
 
 /**
  * Resolves every flag: `OPENCODE_FLAGS` (`key` or `-key`, then `all`), then `experimental.<key>` from the highest-priority
@@ -58,7 +60,7 @@ export function resolve(input: {
         ? [override, "env"]
         : configured !== undefined
           ? [configured, "config"]
-          : [!optInOnly && onByDefault(input.channel), "default"]
+          : [!optInOnly && (onByDefault(input.channel) || defaultOnKeys.has(key)), "default"]
     return { enabled, source }
   })
 }
