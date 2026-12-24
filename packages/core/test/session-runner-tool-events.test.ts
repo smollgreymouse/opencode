@@ -36,7 +36,13 @@ const capture = (
   options?: {
     readonly interruptProgress?: boolean
     readonly beforeTextDelta?: Effect.Effect<void>
-    readonly pendingSnapshot?: Effect.Effect<Snapshot.ID | undefined>
+    readonly pendingSnapshot?: Effect.Effect<
+      | {
+          readonly snapshot?: Snapshot.ID
+          readonly roots?: Record<string, Snapshot.RootSnapshot[]>
+        }
+      | undefined
+    >
   },
 ) => {
   const published: Array<{ readonly type: string; readonly data: unknown }> = []
@@ -642,13 +648,15 @@ test("binary failure emits no success event", async () => {
 })
 
 test("step start waits for the pending start snapshot", async () => {
-  const snapshot = Effect.runSync(Deferred.make<Snapshot.ID | undefined>())
+  const snapshot = Effect.runSync(
+    Deferred.make<{ readonly snapshot?: Snapshot.ID; readonly roots?: Record<string, Snapshot.RootSnapshot[]> } | undefined>(),
+  )
   const { published, publisher } = capture("anthropic", { pendingSnapshot: Deferred.await(snapshot) })
   const started = Effect.runFork(publisher.startAssistant())
   await Effect.runPromise(Effect.yieldNow)
   expect(published).toEqual([])
 
-  Effect.runSync(Deferred.succeed(snapshot, Snapshot.ID.make("tree-start")))
+  Effect.runSync(Deferred.succeed(snapshot, { snapshot: Snapshot.ID.make("tree-start") }))
   await Effect.runPromise(Fiber.join(started))
   expect(published.map((event) => [event.type, (event.data as { snapshot?: string }).snapshot])).toEqual([
     ["session.step.started.1", "tree-start"],

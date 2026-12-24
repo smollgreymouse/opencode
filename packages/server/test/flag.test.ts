@@ -42,6 +42,7 @@ it.live("reports full_codemode on by default in dev builds", () =>
         sidebar_multi_select: true,
         no_project: true,
         worktree_roots: true,
+        turn_diff_extra_roots: true,
       },
     })
   }),
@@ -55,7 +56,8 @@ it.live("reports full_codemode off by default in releases", () =>
       mcp_apps: false,
       sidebar_multi_select: false,
       no_project: false,
-      worktree_roots: false,
+      worktree_roots: true,
+      turn_diff_extra_roots: true,
     })
   }),
 )
@@ -69,7 +71,8 @@ it.live("follows the project's opencode.json", () =>
       mcp_apps: false,
       sidebar_multi_select: false,
       no_project: false,
-      worktree_roots: false,
+      worktree_roots: true,
+      turn_diff_extra_roots: true,
     })
     expect(off.body.data).toEqual({
       full_codemode: false,
@@ -77,6 +80,7 @@ it.live("follows the project's opencode.json", () =>
       sidebar_multi_select: true,
       no_project: true,
       worktree_roots: true,
+      turn_diff_extra_roots: true,
     })
   }),
 )
@@ -94,7 +98,8 @@ it.live("lets OPENCODE_FLAGS override config", () =>
       mcp_apps: false,
       sidebar_multi_select: false,
       no_project: false,
-      worktree_roots: false,
+      worktree_roots: true,
+      turn_diff_extra_roots: true,
     })
     expect(off.body.data).toEqual({
       full_codemode: false,
@@ -102,6 +107,7 @@ it.live("lets OPENCODE_FLAGS override config", () =>
       sidebar_multi_select: true,
       no_project: true,
       worktree_roots: true,
+      turn_diff_extra_roots: true,
     })
   }),
 )
@@ -109,6 +115,13 @@ it.live("lets OPENCODE_FLAGS override config", () =>
 it.live("only reports allowlisted flags", () =>
   Effect.gen(function* () {
     const result = yield* request({ channel: "dev", overrides: "all" })
-    expect(Object.keys(result.body.data)).toEqual(["full_codemode", "mcp_apps", "sidebar_multi_select", "no_project", "worktree_roots"])
+    expect(Object.keys(result.body.data)).toEqual([
+      "full_codemode",
+      "mcp_apps",
+      "sidebar_multi_select",
+      "no_project",
+      "worktree_roots",
+      "turn_diff_extra_roots",
+    ])
   }),
 )

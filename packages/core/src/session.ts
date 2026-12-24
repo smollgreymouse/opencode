@@ -12,6 +12,7 @@ import type { FileSystem } from "./filesystem.js"
 import { SessionMessage } from "./session/message.js"
 import { PromptInput } from "@opencode/schema/prompt-input"
 import { Bus } from "./bus.js"
+import { Flag } from "./flag.js"
 import { Instance } from "./instance/service.js"
 import { Plugin } from "./plugin/service.js"
 import { PluginHooks } from "./plugin/hooks.js"
@@ -54,6 +55,7 @@ import { SessionInbox } from "./session/inbox.js"
 import { InstructionState } from "./session/instruction-state.js"
 import { SessionGenerate } from "./session/generate.js"
 import { SessionCommand } from "./session/command.js"
+import { SessionRoots } from "./session/root.js"
 import {
   SessionMove,
   DestinationNotFoundError,
@@ -181,7 +183,7 @@ export interface Interface {
     readonly to?: SessionMessage.ID
     readonly context?: number
   }) => Effect.Effect<
-    readonly FileDiff.Info[],
+    SessionDiff.TurnDiff | readonly FileDiff.Info[],
     NotFoundError | MessageNotFoundError | TurnRangeError | Snapshot.Error | FileSystem.DirectoryNotFoundError
   >
   /**
@@ -502,12 +504,25 @@ const layer = Layer.effect(
       diff: Effect.fn("Session.diff")(function* (input) {
         const session = yield* result.get(input.sessionID)
         const active = yield* execution.isActive(input.sessionID)
+        const extra = yield* Effect.gen(function* () {
+          const flags = yield* Flag.Service
+          const roots = yield* SessionRoots.Service
+          return {
+            extraRoots: yield* flags.enabled("turn_diff_extra_roots"),
+            roots: (yield* roots.list(input.sessionID).pipe(Effect.orElseSucceed(() => undefined)))?.roots,
+          }
+        }).pipe(
+          Effect.provide(locations.get(session.location)),
+          Effect.orElseSucceed(() => ({ extraRoots: false, roots: undefined })),
+        )
         return yield* SessionDiff.turn(db, locations, {
           session,
           active,
           from: input.from,
           to: input.to,
           context: input.context,
+          extraRoots: extra.extraRoots,
+          roots: extra.roots,
         })
       }),
       inbox: sessions.operations.inbox,

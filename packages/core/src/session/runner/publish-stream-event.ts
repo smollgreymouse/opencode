@@ -28,7 +28,13 @@ type Input = {
   readonly credentialID?: Credential.ID
   readonly metadataKey: string
   /** The start snapshot, awaited before `Step.Started` so its capture can overlap the provider request. */
-  readonly pendingSnapshot?: Effect.Effect<Snapshot.ID | undefined>
+  readonly pendingSnapshot?: Effect.Effect<
+    | {
+        readonly snapshot?: Snapshot.ID
+        readonly roots?: Record<string, Snapshot.RootSnapshot[]>
+      }
+    | undefined
+  >
   readonly started: number
   readonly assistantMessageID: SessionMessage.ID
 }
@@ -139,7 +145,9 @@ export const createStreamEventPublisher = (bus: Pick<Bus.Interface, "publish">, 
 
   const startAssistant = Effect.fnUntraced(function* () {
     if (stepStarted) return assistantMessageID
-    const snapshot = input.pendingSnapshot ? yield* input.pendingSnapshot : undefined
+    const start = input.pendingSnapshot ? yield* input.pendingSnapshot : undefined
+    const snapshot = start?.snapshot
+    const roots = start?.roots
     // Check again after the await, so the check and the mark below never straddle a yield.
     if (stepStarted) return assistantMessageID
     stepStarted = true
@@ -150,6 +158,7 @@ export const createStreamEventPublisher = (bus: Pick<Bus.Interface, "publish">, 
       credentialID: input.credentialID,
       assistantMessageID,
       snapshot,
+      roots,
       started: input.started,
     })
     return assistantMessageID
@@ -441,6 +450,7 @@ export const createStreamEventPublisher = (bus: Pick<Bus.Interface, "publish">, 
     readonly tokens?: TokenUsage.Info
     readonly snapshot?: Snapshot.ID
     readonly files?: readonly RelativePath[]
+    readonly roots?: Record<string, Snapshot.RootSnapshot[]>
   }) {
     if (stepFailure === undefined) return
     const assistantMessageID = yield* startAssistant()

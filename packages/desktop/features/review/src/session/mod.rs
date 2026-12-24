@@ -85,6 +85,8 @@ pub struct SessionReview {
     /// The `@<root>/` display prefix the session's paths carry in Git/Branch modes (`None` in
     /// Turn mode, where paths stay bare); the inverse strip boundaries read it.
     pub main_root: Option<String>,
+    /// Review path prefix (without `@`) to server directory, longest prefix matched first.
+    pub root_dirs: Vec<(String, String)>,
     /// Root folder ordering of the change tree (main root pinned first by default).
     pub root_sort: RootSort,
     pub(crate) generation: u64,
@@ -130,7 +132,7 @@ impl Default for SessionReview {
             mode: ChangeMode::Git, server_base: String::new(), payloads: DiffPayloads::Empty, diffs: DiffDocState::default(),
             diff_width: DiffWidthMode::Wide, deferred_pane_width: std::cell::Cell::new(None),
             seeded_pane_width: std::cell::Cell::new(None),
-            meta: SharedSlice::default(), root_count: 0, root_revision: None, root_directory: String::new(), ref_states: HashMap::new(), main_root: None, root_sort: RootSort::MainFirst,
+            meta: SharedSlice::default(), root_count: 0, root_revision: None, root_directory: String::new(), ref_states: HashMap::new(), main_root: None, root_dirs: Vec::new(), root_sort: RootSort::MainFirst,
             generation: 0, folders: HashMap::new(), listed: SharedSlice::default(),
             tree: TreeModel::new().key("review-tree"), active_path: None,
             highlighted_filter_path: None, load: Load::Loading { focus: None },
@@ -441,6 +443,7 @@ impl SessionReview {
             std::mem::take(&mut self.folders), std::mem::take(&mut self.narrow),
         );
         self.root_count = 0;
+        self.root_dirs.clear();
         self.active_path = None;
         self.highlighted_filter_path = None;
         self.pending_focus = None;
@@ -489,6 +492,7 @@ impl SessionReview {
                 meta: self.meta.clone(), listed: self.listed.clone(),
                 folders: std::mem::take(&mut prepared.folders),
                 count: prepared.count, bytes, no_git, branch_current, branch_default, seq: 0,
+                root_dirs: self.root_dirs.clone(),
             });
             let changed = hydrate_unchanged_narrow(&mut self.narrow, &self.diffs, &diffs, &narrow);
             if changed {
@@ -536,6 +540,7 @@ impl SessionReview {
             files: self.diffs.shared_files(),
             meta: self.meta.clone(), listed: self.listed.clone(), folders: folders_list,
             count: prepared.count, bytes, no_git, branch_current, branch_default, seq: 0,
+            root_dirs: self.root_dirs.clone(),
         });
         drop_review_parts_off_ui(old_diffs, old_meta, old_listed, old_tree, old_folders, old_narrow);
         let load_focus = self.load.landed(mode, revision, no_git);
@@ -651,6 +656,7 @@ impl SessionReview {
         self.branch_current = vcs.and_then(|v| v.branch_current.clone()).or_else(|| cached.branch_current.clone());
         self.branch_default = vcs.and_then(|v| v.branch_default.clone()).or_else(|| cached.branch_default.clone());
         self.root_count = cached.count;
+        self.root_dirs.clone_from(&cached.root_dirs);
         self.folders = cached.folders.iter().map(|p| (p.clone(), folders::Listing::default())).collect();
         let can_reload = self.mode == ChangeMode::Git;
         self.land_shared(Rc::clone(&cached.files), cached.meta.clone(), cached.listed.clone(), diff_mode, expand_mode, wrap, can_reload, Vec::new());
@@ -666,6 +672,7 @@ impl SessionReview {
         self.branch_current = vcs.and_then(|v| v.branch_current.clone()).or_else(|| cached.branch_current.clone());
         self.branch_default = vcs.and_then(|v| v.branch_default.clone()).or_else(|| cached.branch_default.clone());
         self.root_count = cached.count;
+        self.root_dirs.clone_from(&cached.root_dirs);
         self.generation += 1;
         self.file_text_failures.clear();
         let old_diffs = self.take_diffs_preserving_find();
