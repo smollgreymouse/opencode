@@ -1,11 +1,6 @@
 name: Fork Release
 
 on:
-  push:
-    branches:
-      - fork-release
-    paths:
-      - .github/fork-release-trigger
   workflow_dispatch:
     inputs:
       sync:
