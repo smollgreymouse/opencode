@@ -1636,6 +1636,17 @@ impl SessionMessageAssistantContentItem {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct SnapshotRootSnapshot {
+    pub directory: AbsolutePath,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start: Option<SnapshotID>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub end: Option<SnapshotID>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub files: Option<Vec<RelativePath>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct SessionMessageAssistantSnapshot {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub start: Option<SnapshotID>,
@@ -1643,6 +1654,8 @@ pub struct SessionMessageAssistantSnapshot {
     pub end: Option<SnapshotID>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub files: Option<Vec<RelativePath>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub roots: Option<IndexMap<String, Vec<SnapshotRootSnapshot>>>,
 }
 
 literal_enum! {
@@ -2204,8 +2217,52 @@ pub struct SessionDiffInput {
     pub context: Option<i64>,
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct SessionTurnDiffRoot {
+    #[serde(rename = "rootID")]
+    pub root_id: String,
+    pub display: String,
+    pub directory: AbsolutePath,
+    pub files: Vec<FileDiffInfo>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct SessionTurnDiffObject {
+    pub files: Vec<FileDiffInfo>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub roots: Option<Vec<SessionTurnDiffRoot>>,
+}
+
+/// `Session.TurnDiff`
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum SessionTurnDiff {
+    Array(Vec<FileDiffInfo>),
+    Object(SessionTurnDiffObject),
+    /// A shape this client does not know, kept as it arrived.
+    Unknown(serde_json::Value),
+}
+
+impl<'de> Deserialize<'de> for SessionTurnDiff {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        crate::de::union(deserializer, Self::from_raw)
+    }
+}
+
+impl SessionTurnDiff {
+    fn from_raw(raw: &crate::de::Raw) -> Result<Self, serde_json::Error> {
+        if let Ok(member) = raw.decode() {
+            return Ok(Self::Array(member));
+        }
+        if let Ok(member) = raw.decode() {
+            return Ok(Self::Object(member));
+        }
+        raw.unknown().map(Self::Unknown)
+    }
+}
+
 /// Output of `Client::session_diff`.
-pub type SessionDiffOutput = Vec<FileDiffInfo>;
+pub type SessionDiffOutput = SessionTurnDiff;
 
 /// Input of `Client::session_inbox_list`.
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -4347,6 +4404,8 @@ pub struct SessionStepStartedData {
     pub credential_id: Option<CredentialID>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub snapshot: Option<SnapshotID>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub roots: Option<IndexMap<String, Vec<SnapshotRootSnapshot>>>,
     pub started: i64,
 }
 
@@ -4418,6 +4477,8 @@ pub struct SessionStepEndedData {
     pub snapshot: Option<SnapshotID>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub files: Option<Vec<RelativePath>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub roots: Option<IndexMap<String, Vec<SnapshotRootSnapshot>>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -4455,6 +4516,8 @@ pub struct SessionStepFailedData {
     pub snapshot: Option<SnapshotID>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub files: Option<Vec<RelativePath>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub roots: Option<IndexMap<String, Vec<SnapshotRootSnapshot>>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
@@ -5727,6 +5790,81 @@ impl SessionLogItem {
 /// Output of `Client::experimental_session_log`.
 pub type ExperimentalSessionLogOutput = SessionLogItem;
 
+<<<<<<< HEAD
+=======
+/// Input of `Client::experimental_server_session_root_list`.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct ExperimentalServerSessionRootListInput {
+    pub session_id: SessionID,
+}
+
+string_type!(SessionRootRootID, "`SessionRoot.RootID`");
+
+string_type!(SessionRootRootKey, "`SessionRoot.RootKey`");
+
+literal_enum! {
+SessionRootInfoKind {
+    Main => "main",
+    Reference => "reference",
+}
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SessionRootHistoryEntry {
+    pub directory: AbsolutePath,
+    pub selected: bool,
+    #[serde(rename = "lastSeen")]
+    pub last_seen: SessionMessageShellExit,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SessionRootInfo {
+    #[serde(rename = "rootID")]
+    pub root_id: SessionRootRootID,
+    #[serde(rename = "rootKey")]
+    pub root_key: SessionRootRootKey,
+    pub kind: SessionRootInfoKind,
+    pub aliases: Vec<String>,
+    #[serde(rename = "configuredDirectory")]
+    pub configured_directory: AbsolutePath,
+    #[serde(rename = "configuredDirectories", default, skip_serializing_if = "Option::is_none")]
+    pub configured_directories: Option<Vec<AbsolutePath>>,
+    #[serde(rename = "baseDirectory")]
+    pub base_directory: AbsolutePath,
+    pub directory: AbsolutePath,
+    #[serde(rename = "projectID")]
+    pub project_id: ProjectID,
+    pub display: String,
+    #[serde(rename = "baseName")]
+    pub base_name: String,
+    #[serde(rename = "worktreeName", default, skip_serializing_if = "Option::is_none")]
+    pub worktree_name: Option<String>,
+    #[serde(rename = "isGit")]
+    pub is_git: bool,
+    pub history: Vec<SessionRootHistoryEntry>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct SessionRootList {
+    pub revision: i64,
+    pub roots: Vec<SessionRootInfo>,
+}
+
+/// Output of `Client::experimental_server_session_root_list`.
+pub type ExperimentalServerSessionRootListOutput = SessionRootList;
+
+/// Input of `Client::experimental_server_session_root_switch`.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct ExperimentalServerSessionRootSwitchInput {
+    pub session_id: SessionID,
+    pub root_id: SessionRootRootID,
+    pub directory: AbsolutePath,
+}
+
+/// Output of `Client::experimental_server_session_root_switch`.
+pub type ExperimentalServerSessionRootSwitchOutput = SessionRootList;
+
+>>>>>>> 0465aee762 (fix(desktop): dedupe project roots and include all roots in last turn)
 literal_enum! {
 MessageListInputOrder {
     Asc => "asc",
@@ -15217,6 +15355,8 @@ pub struct ConfigEntryDocumentInfoExperimental {
     pub remote_gui_plugins: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub full_codemode: Option<ConfigEntryDocumentInfoExperimentalFullCodemode>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turn_diff_extra_roots: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub video_generate: Option<ConfigEntryDocumentInfoExperimentalVideoGenerate>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

@@ -18,6 +18,7 @@ pub use opencode_search::file_rank::{filter_review_files, normalize_path};
 pub use opencode_search::query::{encode_fs_path, percent_encode as encode_uri_component};
 
 use crate::{DiffDocState, ExpandMode, PreparedDiffDoc};
+pub use super::review_turn::TurnRootTarget;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum ChangeMode {
@@ -103,6 +104,8 @@ pub struct ReviewFetchSpec {
     /// Reference roots fetched alongside the main root (Git/Branch modes; empty in Turn) and
     /// merged into the same parsed change list under their `@<name>/` prefixes.
     pub refs: Vec<RefTarget>,
+    /// Session roots used to attribute Turn-mode directories to their canonical root/worktree.
+    pub turn_roots: Vec<TurnRootTarget>,
     pub mode: ChangeMode,
     pub revision: u64,
     pub diff_mode: DiffMode,
@@ -166,6 +169,8 @@ pub struct FetchedDiffs {
     pub no_git: bool,
     /// Each reference root's outcome, in the spec's `refs` order.
     pub refs: Vec<(String, RefFetchState)>,
+    /// Review path prefix (without `@`) to server directory, longest prefix matched first.
+    pub root_dirs: Vec<(String, String)>,
 }
 
 /// The counted rows and the previewable files are different sets: Git returns one `dir/` row
@@ -376,7 +381,7 @@ fn hidden_path(path: &str, hidden: &[String]) -> bool {
 
 /// Drops changed files, metadata and untracked folders inside hidden directories (nested
 /// worktrees and other logical roots), matching the Files tree's exclusion.
-fn filter_change_list(parsed: &mut ChangeList, hidden: &[String]) {
+pub(super) fn filter_change_list(parsed: &mut ChangeList, hidden: &[String]) {
     if hidden.is_empty() {
         return;
     }
@@ -580,35 +585,51 @@ async fn fetch_live_review(server: &Server, spec: ReviewFetchSpec, scope: Review
             ChangeMode::Git => format!("/api/vcs/diff?{loc}&mode=working&untracked=folders&context={ctx}"),
         }
     };
-    let raw_diff = fetch_change_list(server, &diff_url(&spec.directory), scope)
-        .await
-        .map(|mut parsed| {
-            filter_change_list(&mut parsed, &spec.main_hidden);
-            parsed
-        });
-    // Reference roots: each is read in the same mode and scope and merged under its `@name/`
-    // prefix; a failed reference records its own state and never fails the main root.
-    let mut ref_lists = Vec::with_capacity(spec.refs.len());
-    let mut ref_states = Vec::with_capacity(spec.refs.len());
-    for target in &spec.refs {
-        match fetch_change_list(server, &diff_url(&target.directory), scope).await {
-            Ok(mut parsed) => {
-                filter_change_list(&mut parsed, &target.hidden);
-                let count = parsed.count;
-                // A reference root with no changed files stays out of the diff tree: this is the
-                // changes view, and a root holding only untracked-folder placeholders is noise
-                // (the main root is always shown).
-                if !parsed.meta.is_empty() {
-                    ref_lists.push((target.name.clone(), parsed));
-                }
-                ref_states.push((target.name.clone(), RefFetchState::Ready { count }));
+    let mut root_dirs: Vec<(String, String)> = Vec::new();
+    if let Some(prefix) = &spec.prefix {
+        root_dirs.push((prefix.clone(), spec.directory.clone()));
+    }
+    let (raw_diff, ref_lists, ref_states) = if spec.mode == ChangeMode::Turn {
+        match super::review_turn::fetch_turn(server, &spec, &diff_url(&spec.directory), scope).await {
+            Ok(turn) => {
+                root_dirs.extend(turn.root_dirs);
+                (Ok(turn.main), turn.ref_lists, turn.ref_states)
             }
-            Err(error) => {
-                let why = error.message().unwrap_or("failed").to_owned();
-                ref_states.push((target.name.clone(), RefFetchState::Failed { why }));
+            Err(error) => (Err(error), Vec::new(), Vec::new()),
+        }
+    } else {
+        let raw_diff = fetch_change_list(server, &diff_url(&spec.directory), scope)
+            .await
+            .map(|mut parsed| {
+                filter_change_list(&mut parsed, &spec.main_hidden);
+                parsed
+            });
+        // Reference roots: each is read in the same mode and scope and merged under its `@name/`
+        // prefix; a failed reference records its own state and never fails the main root.
+        let mut ref_lists = Vec::with_capacity(spec.refs.len());
+        let mut ref_states = Vec::with_capacity(spec.refs.len());
+        for target in &spec.refs {
+            match fetch_change_list(server, &diff_url(&target.directory), scope).await {
+                Ok(mut parsed) => {
+                    filter_change_list(&mut parsed, &target.hidden);
+                    let count = parsed.count;
+                    // A reference root with no changed files stays out of the diff tree: this is the
+                    // changes view, and a root holding only untracked-folder placeholders is noise
+                    // (the main root is always shown).
+                    if !parsed.meta.is_empty() {
+                        root_dirs.push((target.name.clone(), target.directory.clone()));
+                        ref_lists.push((target.name.clone(), parsed));
+                    }
+                    ref_states.push((target.name.clone(), RefFetchState::Ready { count }));
+                }
+                Err(error) => {
+                    let why = error.message().unwrap_or("failed").to_owned();
+                    ref_states.push((target.name.clone(), RefFetchState::Failed { why }));
+                }
             }
         }
-    }
+        (raw_diff, ref_lists, ref_states)
+    };
 
     let changes = raw_diff.map(|mut parsed| {
         if let Some(prefix) = &spec.prefix {
@@ -706,6 +727,7 @@ async fn fetch_live_review(server: &Server, spec: ReviewFetchSpec, scope: Review
         branch_default: None,
         no_git: false,
         refs: ref_states,
+        root_dirs,
     }
 }
 

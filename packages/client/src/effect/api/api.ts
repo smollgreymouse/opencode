@@ -26,9 +26,9 @@ import type { Event } from "@opencode/schema/event"
 import type { EventLog } from "@opencode/schema/event-log"
 import type { Workspace } from "@opencode/schema/workspace"
 import type { Instruction } from "@opencode/schema/instruction"
-import type { Snapshot } from "@opencode/schema/snapshot"
 import type { Credential } from "@opencode/schema/credential"
 import type { Shell } from "@opencode/schema/shell"
+import type { Snapshot } from "@opencode/schema/snapshot"
 import type { Generate } from "@opencode/schema/generate"
 import type { Provider } from "@opencode/schema/provider"
 import type { Integration } from "@opencode/schema/integration"
@@ -317,7 +317,19 @@ export type SessionDiffInput = {
   readonly to?: SessionMessage.ID | undefined
   readonly context?: number | undefined
 }
-export type SessionDiffOutput = ReadonlyArray<FileDiff.Info>
+export type SessionDiffOutput =
+  | ReadonlyArray<FileDiff.Info>
+  | {
+      readonly files: ReadonlyArray<FileDiff.Info>
+      readonly roots?:
+        | ReadonlyArray<{
+            readonly rootID: string
+            readonly display: string
+            readonly directory: AbsolutePath
+            readonly files: ReadonlyArray<FileDiff.Info>
+          }>
+        | undefined
+    }
 export type SessionDiffOperation<E = never> = (input: SessionDiffInput) => Effect.Effect<SessionDiffOutput, E>
 
 export type SessionInboxListInput = { readonly sessionID: Session.ID }
@@ -1090,6 +1102,7 @@ export type ExperimentalSessionLogOutput =
             readonly model: Model.Ref
             readonly credentialID?: Credential.ID | undefined
             readonly snapshot?: Snapshot.ID | undefined
+            readonly roots?: { readonly [x: string]: ReadonlyArray<Snapshot.RootSnapshot> } | undefined
             readonly started: number
           }
         }
@@ -1139,6 +1152,7 @@ export type ExperimentalSessionLogOutput =
             }
             readonly snapshot?: Snapshot.ID | undefined
             readonly files?: ReadonlyArray<RelativePath> | undefined
+            readonly roots?: { readonly [x: string]: ReadonlyArray<Snapshot.RootSnapshot> } | undefined
           }
         }
       | {
@@ -1174,6 +1188,7 @@ export type ExperimentalSessionLogOutput =
               | undefined
             readonly snapshot?: Snapshot.ID | undefined
             readonly files?: ReadonlyArray<RelativePath> | undefined
+            readonly roots?: { readonly [x: string]: ReadonlyArray<Snapshot.RootSnapshot> } | undefined
           }
         }
       | {
@@ -1596,6 +1611,7 @@ export type ExperimentalServerSessionRootListOutput = {
     readonly kind: "main" | "reference"
     readonly aliases: ReadonlyArray<string>
     readonly configuredDirectory: AbsolutePath
+    readonly configuredDirectories?: ReadonlyArray<AbsolutePath> | undefined
     readonly baseDirectory: AbsolutePath
     readonly directory: AbsolutePath
     readonly projectID: Project.ID
@@ -1627,6 +1643,7 @@ export type ExperimentalServerSessionRootSwitchOutput = {
     readonly kind: "main" | "reference"
     readonly aliases: ReadonlyArray<string>
     readonly configuredDirectory: AbsolutePath
+    readonly configuredDirectories?: ReadonlyArray<AbsolutePath> | undefined
     readonly baseDirectory: AbsolutePath
     readonly directory: AbsolutePath
     readonly projectID: Project.ID

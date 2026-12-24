@@ -50,6 +50,8 @@ export const registry = {
     "Serve and load Psychoscript ./gui-experimental plugin bundles for remote servers and the web app. Off by default in every build, including local and dev; opt in with OPENCODE_FLAGS=remote_gui_plugins or experimental.remote_gui_plugins: true.",
   worktree_roots:
     "Select per-root worktree directories in the desktop Files and Review panels, keep root selections per session, and let the agent switch extra roots with the root_switch tool.",
+  turn_diff_extra_roots:
+    "Include changes from every session root and worktree in Last Turn review diffs.",
 } as const satisfies Record<string, string>
 export type Key = keyof typeof registry
 
@@ -62,10 +64,11 @@ export const ui: readonly Key[] = [
   "remote_gui_plugins",
   "devices",
   "worktree_roots",
+  "turn_diff_extra_roots",
 ]
 
 /** Flags that default to on in every build, including releases. */
-export const defaultOn: ReadonlySet<Key> = new Set(["full_codemode", "worktree_roots"])
+export const defaultOn: ReadonlySet<Key> = new Set(["full_codemode", "worktree_roots", "turn_diff_extra_roots"])
 
 export const optInOnly: ReadonlySet<Key> = new Set(["todo", "model_speeds", "remote_gui_plugins"])
 

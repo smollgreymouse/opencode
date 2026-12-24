@@ -22,12 +22,17 @@ pub const FLAGS: &[&str] = &[
     "mcp_apps",
     "sidebar_multi_select",
     "side_threads",
+<<<<<<< HEAD
     "remote_gui_plugins",
 ];
 
 /// Flags that default to on in every build, including releases.
 pub const DEFAULT_ON: &[&str] = &[
     "full_codemode",
+=======
+    "worktree_roots",
+    "turn_diff_extra_roots",
+>>>>>>> 0465aee762 (fix(desktop): dedupe project roots and include all roots in last turn)
 ];
 
 /// Flags only their own name turns on: `all`, `all_flags` and the build default leave them off.

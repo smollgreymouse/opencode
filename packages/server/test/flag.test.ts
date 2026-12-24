@@ -44,6 +44,7 @@ it.live("reports full_codemode on by default in dev builds", () =>
         remote_gui_plugins: false,
         devices: true,
         worktree_roots: true,
+        turn_diff_extra_roots: true,
       },
     })
   }),
@@ -60,6 +61,7 @@ it.live("reports full_codemode on by default in releases", () =>
       remote_gui_plugins: false,
       devices: false,
       worktree_roots: true,
+      turn_diff_extra_roots: true,
     })
   }),
 )
@@ -76,6 +78,7 @@ it.live("follows the project's opencode.json", () =>
       remote_gui_plugins: false,
       devices: false,
       worktree_roots: true,
+      turn_diff_extra_roots: true,
     })
     expect(off.body.data).toEqual({
       full_codemode: false,
@@ -85,6 +88,7 @@ it.live("follows the project's opencode.json", () =>
       remote_gui_plugins: false,
       devices: true,
       worktree_roots: true,
+      turn_diff_extra_roots: true,
     })
   }),
 )
@@ -105,6 +109,7 @@ it.live("lets OPENCODE_FLAGS override config", () =>
       remote_gui_plugins: false,
       devices: false,
       worktree_roots: true,
+      turn_diff_extra_roots: true,
     })
     expect(off.body.data).toEqual({
       full_codemode: false,
@@ -114,6 +119,7 @@ it.live("lets OPENCODE_FLAGS override config", () =>
       remote_gui_plugins: false,
       devices: true,
       worktree_roots: true,
+      turn_diff_extra_roots: true,
     })
   }),
 )
@@ -129,6 +135,7 @@ it.live("only reports allowlisted flags", () =>
       "remote_gui_plugins",
       "devices",
       "worktree_roots",
+      "turn_diff_extra_roots",
     ])
   }),
 )
