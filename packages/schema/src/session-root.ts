@@ -27,6 +27,7 @@ export const Info = Schema.Struct({
   kind: Kind,
   aliases: Schema.Array(Schema.String),
   configuredDirectory: AbsolutePath,
+  configuredDirectories: Schema.Array(AbsolutePath).pipe(optional),
   baseDirectory: AbsolutePath,
   directory: AbsolutePath,
   projectID: Project.ID,

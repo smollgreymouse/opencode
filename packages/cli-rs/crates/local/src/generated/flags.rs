@@ -24,6 +24,7 @@ pub const FLAGS: &[&str] = &[
     "mcp_apps",
     "sidebar_multi_select",
     "worktree_roots",
+    "turn_diff_extra_roots",
 ];
 
 /// Flags only their own name turns on: `all`, `all_flags` and the build default leave them off.

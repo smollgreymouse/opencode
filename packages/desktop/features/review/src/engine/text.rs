@@ -12,9 +12,15 @@ pub(super) fn spawn_file_text_fetch(
     directory: String,
     path: String,
 ) {
-    // Asa 3г: the internal path is `@root/rel` (bare in Turn mode); the server read resolves the
-    // real location directory and relative path through the one boundary resolver.
-    let target = crate::review_read_target(&host.review().refs, &directory, &path);
+    // Internal path is `@root/rel` (bare main in Turn); resolve the real server directory
+    // and relative path through the fetched review's root mapping.
+    let root_dirs = host
+        .review()
+        .sessions
+        .get(&sid)
+        .map(|sr| sr.root_dirs.clone())
+        .unwrap_or_default();
+    let target = crate::review_read_target(&host.review().refs, &directory, &root_dirs, &path);
     let server_base = srv.base.clone();
     let dir_key = crate::dir_key(&directory);
     let review = host.review_mut();

@@ -635,11 +635,25 @@ export type SessionGenerateResponse = { data: { text: string; tokens: TokenUsage
 
 export type FileSystemEntry = { path: RelativePath; type: "file" | "directory" }
 
+export type SnapshotRootSnapshot = {
+  directory: AbsolutePath
+  start?: SnapshotID
+  end?: SnapshotID
+  files?: Array<RelativePath>
+}
+
 export type SessionRevert = {
   messageID: SessionMessageID
   partID?: string
   snapshot?: SnapshotID
   files?: Array<FileDiffInfo>
+}
+
+export type SessionTurnDiffRoot = {
+  rootID: string
+  display: string
+  directory: AbsolutePath
+  files: Array<FileDiffInfo>
 }
 
 export type GenerateImageOutput2 = { type: "image"; data: PromptBase64; mime: string; name?: string }
@@ -1398,6 +1412,7 @@ export type SessionRootInfo = {
   kind: "main" | "reference"
   aliases: Array<string>
   configuredDirectory: AbsolutePath
+  configuredDirectories?: Array<AbsolutePath>
   baseDirectory: AbsolutePath
   directory: AbsolutePath
   projectID: ProjectID
@@ -1505,6 +1520,8 @@ export type UsageLimitsBudget = {
   shared: boolean
   resetsAt: number
 }
+
+export type SessionTurnDiff = Array<FileDiffInfo> | { files: Array<FileDiffInfo>; roots?: Array<SessionTurnDiffRoot> }
 
 export type GenerateImageResult = {
   images: Array<GenerateImageOutput2>
@@ -1868,6 +1885,7 @@ export type SessionStepStarted = {
     model: ModelRef
     credentialID?: CredentialID
     snapshot?: SnapshotID
+    roots?: { [x: string]: Array<SnapshotRootSnapshot> }
     started: number
   }
 }
@@ -1909,6 +1927,7 @@ export type SessionStepEnded = {
     tokens: TokenUsageInfo
     snapshot?: SnapshotID
     files?: Array<RelativePath>
+    roots?: { [x: string]: Array<SnapshotRootSnapshot> }
   }
 }
 
@@ -1930,6 +1949,7 @@ export type SessionStepFailed = {
     tokens?: TokenUsageInfo
     snapshot?: SnapshotID
     files?: Array<RelativePath>
+    roots?: { [x: string]: Array<SnapshotRootSnapshot> }
   }
 }
 
@@ -3198,6 +3218,7 @@ export type ConfigEntry =
           mcp_apps?: boolean
           sidebar_multi_select?: boolean
           worktree_roots?: boolean
+          turn_diff_extra_roots?: boolean
           video_generate?:
             | boolean
             | { model?: ConfigModelShort | { providerID: string; model: string; variant?: string }; duration?: number }
@@ -3425,7 +3446,12 @@ export type SessionMessageAssistant = {
   model: ModelRef
   credentialID?: CredentialID
   content: Array<SessionMessageAssistantText | SessionMessageAssistantReasoning | SessionMessageAssistantTool>
-  snapshot?: { start?: SnapshotID; end?: SnapshotID; files?: Array<RelativePath> }
+  snapshot?: {
+    start?: SnapshotID
+    end?: SnapshotID
+    files?: Array<RelativePath>
+    roots?: { [x: string]: Array<SnapshotRootSnapshot> }
+  }
   finish?: "stop" | "length" | "tool-calls" | "content-filter" | "error" | "unknown"
   rawFinish?: string
   native?: SessionMessageNative
@@ -4306,7 +4332,7 @@ export type SessionDiffInput = {
   readonly context?: number | undefined
 }
 
-export type SessionDiffOutput = { data: Array<FileDiffInfo> }["data"]
+export type SessionDiffOutput = { data: SessionTurnDiff }["data"]
 
 export type SessionInboxListInput = { readonly sessionID: string }
 

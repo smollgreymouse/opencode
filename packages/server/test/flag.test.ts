@@ -41,6 +41,7 @@ it.live("reports full_codemode on by default in dev builds", () =>
         mcp_apps: true,
         sidebar_multi_select: true,
         worktree_roots: true,
+        turn_diff_extra_roots: true,
       },
     })
   }),
@@ -53,7 +54,8 @@ it.live("reports full_codemode off by default in releases", () =>
       full_codemode: false,
       mcp_apps: false,
       sidebar_multi_select: false,
-      worktree_roots: false,
+      worktree_roots: true,
+      turn_diff_extra_roots: true,
     })
   }),
 )
@@ -66,13 +68,15 @@ it.live("follows the project's opencode.json", () =>
       full_codemode: true,
       mcp_apps: false,
       sidebar_multi_select: false,
-      worktree_roots: false,
+      worktree_roots: true,
+      turn_diff_extra_roots: true,
     })
     expect(off.body.data).toEqual({
       full_codemode: false,
       mcp_apps: true,
       sidebar_multi_select: true,
       worktree_roots: true,
+      turn_diff_extra_roots: true,
     })
   }),
 )
@@ -89,13 +93,15 @@ it.live("lets OPENCODE_FLAGS override config", () =>
       full_codemode: true,
       mcp_apps: false,
       sidebar_multi_select: false,
-      worktree_roots: false,
+      worktree_roots: true,
+      turn_diff_extra_roots: true,
     })
     expect(off.body.data).toEqual({
       full_codemode: false,
       mcp_apps: true,
       sidebar_multi_select: true,
       worktree_roots: true,
+      turn_diff_extra_roots: true,
     })
   }),
 )
@@ -108,6 +114,7 @@ it.live("only reports allowlisted flags", () =>
       "mcp_apps",
       "sidebar_multi_select",
       "worktree_roots",
+      "turn_diff_extra_roots",
     ])
   }),
 )
