@@ -5819,9 +5819,9 @@ impl SessionLogItem {
 /// Output of `Client::experimental_session_log`.
 pub type ExperimentalSessionLogOutput = SessionLogItem;
 
-/// Input of `Client::experimental_server_session_root_list`.
+/// Input of `Client::experimental_session_root_list`.
 #[derive(Debug, Clone, PartialEq, Default)]
-pub struct ExperimentalServerSessionRootListInput {
+pub struct ExperimentalSessionRootListInput {
     pub session_id: SessionID,
 }
 
@@ -5877,19 +5877,19 @@ pub struct SessionRootList {
     pub roots: Vec<SessionRootInfo>,
 }
 
-/// Output of `Client::experimental_server_session_root_list`.
-pub type ExperimentalServerSessionRootListOutput = SessionRootList;
+/// Output of `Client::experimental_session_root_list`.
+pub type ExperimentalSessionRootListOutput = SessionRootList;
 
-/// Input of `Client::experimental_server_session_root_switch`.
+/// Input of `Client::experimental_session_root_switch`.
 #[derive(Debug, Clone, PartialEq, Default)]
-pub struct ExperimentalServerSessionRootSwitchInput {
+pub struct ExperimentalSessionRootSwitchInput {
     pub session_id: SessionID,
     pub root_id: SessionRootRootID,
     pub directory: AbsolutePath,
 }
 
-/// Output of `Client::experimental_server_session_root_switch`.
-pub type ExperimentalServerSessionRootSwitchOutput = SessionRootList;
+/// Output of `Client::experimental_session_root_switch`.
+pub type ExperimentalSessionRootSwitchOutput = SessionRootList;
 
 literal_enum! {
 MessageListInputOrder {

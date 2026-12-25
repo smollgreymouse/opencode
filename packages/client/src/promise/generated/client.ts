@@ -115,10 +115,10 @@ import type {
   ExperimentalSessionInstructionsEntryRemoveOutput,
   ExperimentalSessionLogInput,
   ExperimentalSessionLogOutput,
-  ExperimentalServerSessionRootListInput,
-  ExperimentalServerSessionRootListOutput,
-  ExperimentalServerSessionRootSwitchInput,
-  ExperimentalServerSessionRootSwitchOutput,
+  ExperimentalSessionRootListInput,
+  ExperimentalSessionRootListOutput,
+  ExperimentalSessionRootSwitchInput,
+  ExperimentalSessionRootSwitchOutput,
   MessageListInput,
   MessageListOutput,
   ModelListInput,
@@ -1349,9 +1349,9 @@ export function make(options: ClientOptions) {
             requestOptions,
           ),
       },
-      "server.session-root": {
-        list: (input: ExperimentalServerSessionRootListInput, requestOptions?: RequestOptions) =>
-          request<{ readonly data: ExperimentalServerSessionRootListOutput }>(
+      "session-root": {
+        list: (input: ExperimentalSessionRootListInput, requestOptions?: RequestOptions) =>
+          request<{ readonly data: ExperimentalSessionRootListOutput }>(
             {
               method: "GET",
               path: `/api/experimental/session-root/${encodeURIComponent(input.sessionID)}`,
@@ -1361,8 +1361,8 @@ export function make(options: ClientOptions) {
             },
             requestOptions,
           ).then((value) => value.data),
-        switch: (input: ExperimentalServerSessionRootSwitchInput, requestOptions?: RequestOptions) =>
-          request<{ readonly data: ExperimentalServerSessionRootSwitchOutput }>(
+        switch: (input: ExperimentalSessionRootSwitchInput, requestOptions?: RequestOptions) =>
+          request<{ readonly data: ExperimentalSessionRootSwitchOutput }>(
             {
               method: "POST",
               path: `/api/experimental/session-root/${encodeURIComponent(input.sessionID)}/switch`,
