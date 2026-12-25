@@ -56,7 +56,7 @@ const layer = Layer.effect(
 
     return Service.of({
       load: Effect.fn("ReferenceInstructions.load")(function* (sessionID) {
-        const available = (yield* references.effectiveReferences(sessionID).pipe(Effect.catch(() => Effect.succeed([]))))
+        const available = (yield* references.effectiveReferences(sessionID).pipe(Effect.orElseSucceed(() => [])))
           .filter((reference) => reference.description !== undefined)
           .map((reference) => ({
             name: reference.name,
