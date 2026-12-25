@@ -767,3 +767,27 @@ pub(crate) fn vcs_cache_bytes(vcs_cache: &HashMap<(String, String), CachedVcs>) 
             .saturating_add(v.branch_default.as_ref().map_or(0, String::capacity))
     })
 }
+
+impl ReviewPane {
+    /// Approximate heap bytes retained by open session diffs, change trees, file metadata, narrow
+    /// diffs, untracked folder maps, cached review snapshots, and VCS metadata (deduplicating
+    /// shared `Rc`/`Arc` allocations via `seen`).
+    pub fn estimated_bytes(&self) -> usize {
+        let mut seen = std::collections::HashSet::new();
+        let sessions_base = self.sessions.capacity().saturating_mul(
+            std::mem::size_of::<String>() + std::mem::size_of::<SessionReview>() + 1,
+        );
+        let sessions = self.sessions.iter().fold(sessions_base, |a, (sid, sr)| {
+            a.saturating_add(session_extra_bytes(sid.capacity(), sr, &mut seen))
+        });
+        let cache_base = self.cache.capacity().saturating_mul(
+            std::mem::size_of::<ReviewCacheKey>() + std::mem::size_of::<CachedReview>() + 1,
+        );
+        let cache = self.cache.iter().fold(cache_base, |a, (k, c)| {
+            a.saturating_add(cache_entry_bytes(k, c, &mut seen))
+        });
+        sessions
+            .saturating_add(cache)
+            .saturating_add(vcs_cache_bytes(&self.vcs_cache))
+    }
+}
