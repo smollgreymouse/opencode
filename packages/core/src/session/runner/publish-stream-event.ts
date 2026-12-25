@@ -145,7 +145,8 @@ export const createStreamEventPublisher = (bus: Pick<Bus.Interface, "publish">, 
 
   const startAssistant = Effect.fnUntraced(function* () {
     if (stepStarted) return assistantMessageID
-    const start = input.pendingSnapshot ? yield* input.pendingSnapshot : undefined
+    // An interrupted capture reads as no snapshot: the abort publish below must never die on the join.
+    const start = input.pendingSnapshot ? yield* Effect.orElseSucceed(input.pendingSnapshot, () => undefined) : undefined
     const snapshot = start?.snapshot
     const roots = start?.roots
     // Check again after the await, so the check and the mark below never straddle a yield.
