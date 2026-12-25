@@ -5464,17 +5464,15 @@ declare module "opencode:plugin" {
           }) => Promise<PushSettings>
         }
       }
-      server: {
-        "session-root": {
-          list: (input: {
-            sessionID: string
-          }) => Promise<SessionRootList>
-          switch: (input: {
-            sessionID: string
-            rootID: SessionRootRootID
-            directory: AbsolutePath
-          }) => Promise<SessionRootList>
-        }
+      "session-root": {
+        list: (input: {
+          sessionID: string
+        }) => Promise<SessionRootList>
+        switch: (input: {
+          sessionID: string
+          rootID: SessionRootRootID
+          directory: AbsolutePath
+        }) => Promise<SessionRootList>
       }
       session: {
         asset: (input: {

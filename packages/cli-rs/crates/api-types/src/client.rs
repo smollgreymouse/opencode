@@ -698,18 +698,18 @@ pub fn experimental_session_log(input: &ExperimentalSessionLogInput) -> Call<Sse
 }
 
 /// `GET /api/experimental/session-root/:sessionID` (`list`)
-pub fn experimental_server_session_root_list(
-    input: &ExperimentalServerSessionRootListInput,
-) -> Call<ExperimentalServerSessionRootListOutput> {
+pub fn experimental_session_root_list(
+    input: &ExperimentalSessionRootListInput,
+) -> Call<ExperimentalSessionRootListOutput> {
     let mut call = Call::new("GET", String::new(), Reply::Data, 200, &[400, 401, 404]);
     call.path = format!("/api/experimental/session-root/{}", call.param(&input.session_id));
     call
 }
 
 /// `POST /api/experimental/session-root/:sessionID/switch` (`switch`)
-pub fn experimental_server_session_root_switch(
-    input: &ExperimentalServerSessionRootSwitchInput,
-) -> Call<ExperimentalServerSessionRootSwitchOutput> {
+pub fn experimental_session_root_switch(
+    input: &ExperimentalSessionRootSwitchInput,
+) -> Call<ExperimentalSessionRootSwitchOutput> {
     let mut call = Call::new("POST", String::new(), Reply::Data, 200, &[400, 401, 404]);
     call.path = format!("/api/experimental/session-root/{}/switch", call.param(&input.session_id));
     call.object();
@@ -2966,14 +2966,14 @@ pub fn probe(name: &str, input: &serde_json::Value) -> Option<Result<Call<serde_
             })
             .cast())
         })()),
-        "experimental.server.session-root.list" => Some((|| {
-            Ok(experimental_server_session_root_list(&ExperimentalServerSessionRootListInput {
+        "experimental.session-root.list" => Some((|| {
+            Ok(experimental_session_root_list(&ExperimentalSessionRootListInput {
                 session_id: field(input, "sessionID")?,
             })
             .cast())
         })()),
-        "experimental.server.session-root.switch" => Some((|| {
-            Ok(experimental_server_session_root_switch(&ExperimentalServerSessionRootSwitchInput {
+        "experimental.session-root.switch" => Some((|| {
+            Ok(experimental_session_root_switch(&ExperimentalSessionRootSwitchInput {
                 session_id: field(input, "sessionID")?,
                 root_id: field(input, "rootID")?,
                 directory: field(input, "directory")?,

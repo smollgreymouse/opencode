@@ -4772,17 +4772,17 @@ export type ExperimentalSessionLogInput = {
 
 export type ExperimentalSessionLogOutput = SessionLogItem
 
-export type ExperimentalServerSessionRootListInput = { readonly sessionID: string }
+export type ExperimentalSessionRootListInput = { readonly sessionID: string }
 
-export type ExperimentalServerSessionRootListOutput = SessionRootResponse["data"]
+export type ExperimentalSessionRootListOutput = SessionRootResponse["data"]
 
-export type ExperimentalServerSessionRootSwitchInput = {
+export type ExperimentalSessionRootSwitchInput = {
   readonly sessionID: string
   readonly rootID: string
   readonly directory: string
 }
 
-export type ExperimentalServerSessionRootSwitchOutput = SessionRootResponse["data"]
+export type ExperimentalSessionRootSwitchOutput = SessionRootResponse["data"]
 
 export type MessageListInput = {
   readonly sessionID: string

@@ -1560,8 +1560,8 @@ export interface ExperimentalSessionApi<E = never> {
   readonly log: ExperimentalSessionLogOperation<E>
 }
 
-export type ExperimentalServerSessionRootListInput = { readonly sessionID: Session.ID }
-export type ExperimentalServerSessionRootListOutput = {
+export type ExperimentalSessionRootListInput = { readonly sessionID: Session.ID }
+export type ExperimentalSessionRootListOutput = {
   readonly revision: number
   readonly roots: ReadonlyArray<{
     readonly rootID: string
@@ -1584,16 +1584,16 @@ export type ExperimentalServerSessionRootListOutput = {
     }>
   }>
 }
-export type ExperimentalServerSessionRootListOperation<E = never> = (
-  input: ExperimentalServerSessionRootListInput,
-) => Effect.Effect<ExperimentalServerSessionRootListOutput, E>
+export type ExperimentalSessionRootListOperation<E = never> = (
+  input: ExperimentalSessionRootListInput,
+) => Effect.Effect<ExperimentalSessionRootListOutput, E>
 
-export type ExperimentalServerSessionRootSwitchInput = {
+export type ExperimentalSessionRootSwitchInput = {
   readonly sessionID: Session.ID
   readonly rootID: string
   readonly directory: AbsolutePath
 }
-export type ExperimentalServerSessionRootSwitchOutput = {
+export type ExperimentalSessionRootSwitchOutput = {
   readonly revision: number
   readonly roots: ReadonlyArray<{
     readonly rootID: string
@@ -1616,13 +1616,13 @@ export type ExperimentalServerSessionRootSwitchOutput = {
     }>
   }>
 }
-export type ExperimentalServerSessionRootSwitchOperation<E = never> = (
-  input: ExperimentalServerSessionRootSwitchInput,
-) => Effect.Effect<ExperimentalServerSessionRootSwitchOutput, E>
+export type ExperimentalSessionRootSwitchOperation<E = never> = (
+  input: ExperimentalSessionRootSwitchInput,
+) => Effect.Effect<ExperimentalSessionRootSwitchOutput, E>
 
-export interface ExperimentalServerSessionRootApi<E = never> {
-  readonly list: ExperimentalServerSessionRootListOperation<E>
-  readonly switch: ExperimentalServerSessionRootSwitchOperation<E>
+export interface ExperimentalSessionRootApi<E = never> {
+  readonly list: ExperimentalSessionRootListOperation<E>
+  readonly switch: ExperimentalSessionRootSwitchOperation<E>
 }
 
 export type MessageListInput = {
@@ -3688,7 +3688,7 @@ export interface AppApi<E = never> {
   readonly session: SessionApi<E>
   readonly experimental: ExperimentalApi<E> & {
     readonly session: ExperimentalSessionApi<E>
-    readonly "server.session-root": ExperimentalServerSessionRootApi<E>
+    readonly "session-root": ExperimentalSessionRootApi<E>
     readonly generate: ExperimentalGenerateApi<E>
     readonly voice: ExperimentalVoiceApi<E>
     readonly integration: ExperimentalIntegrationApi<E>
