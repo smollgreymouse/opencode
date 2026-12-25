@@ -55,7 +55,7 @@ jobs:
       matrix:
         # Pull requests and the release gate run Linux only; pushes to dev and manual runs also run Windows, mirroring
         # check-test.yml.
-        settings: ${{ fromJSON((github.event_name == 'pull_request' || inputs.release_gate) && '[{"name":"linux","host":"blacksmith-4vcpu-ubuntu-2404"}]' || '[{"name":"linux","host":"blacksmith-4vcpu-ubuntu-2404"},{"name":"windows","host":"blacksmith-4vcpu-windows-2025"}]') }}
+        settings: ${{ fromJSON((github.event_name == 'pull_request' || inputs.release_gate) && '[{"name":"linux","host":"ubuntu-24.04"}]' || '[{"name":"linux","host":"ubuntu-24.04"},{"name":"windows","host":"windows-2025"}]') }}
     runs-on: ${{ matrix.settings.host }}
     timeout-minutes: 60
     defaults:
