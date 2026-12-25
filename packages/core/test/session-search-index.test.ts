@@ -11,7 +11,6 @@ import { Model } from "@opencode/core/model"
 import { Project } from "@opencode/core/project"
 import { ProjectTable } from "@opencode/core/project/sql"
 import { Provider } from "@opencode/core/provider"
-import { AbsolutePath } from "@opencode/core/schema"
 import { SessionMessage } from "@opencode/core/session/message"
 import { SessionSearchIndex } from "@opencode/core/session/search-index"
 import { SessionMessageTable, SessionPartTable, SessionTable } from "@opencode/core/session/sql"
@@ -67,10 +66,12 @@ const database = (migrate: (db: Db) => Effect.Effect<unknown, unknown, Global.Se
     const db = yield* EffectDrizzleSqlite.makeWithDefaults()
     yield* db.run("PRAGMA foreign_keys = ON")
     yield* migrate(db)
-    yield* db
-      .insert(ProjectTable)
-      .values({ id: Project.ID.global, worktree: AbsolutePath.make("/project"), sandboxes: [] })
-      .run()
+    // Raw SQL on purpose: the migration replay seeds the global project against a database that may predate
+    // later columns, and the drizzle insert names every column of the current schema.
+    yield* db.run(sql`
+      INSERT INTO project (id, worktree, time_created, time_updated, time_active, sandboxes)
+      VALUES (${Project.ID.global}, ${"/project"}, 1, 1, 1, '[]')
+    `)
     return db
   })
 
