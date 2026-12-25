@@ -38,7 +38,7 @@ export const ProjectHandler = HttpApiBuilder.group(Api, "server.project", (handl
             const merged = yield* Reference.Service.pipe(
               Effect.flatMap((reference) => reference.list()),
               Effect.provide(services),
-              Effect.catch(() => Effect.succeed([] as ReadonlyArray<{ name: string }>)),
+              Effect.orElseSucceed(() => [] as ReadonlyArray<{ name: string }>),
             )
             const reserved = new Set(merged.filter((item) => !oldManaged.has(item.name)).map((item) => item.name))
             const seen = new Set<string>()
