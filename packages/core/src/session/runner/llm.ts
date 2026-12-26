@@ -10,6 +10,7 @@ import { ServerHandoff } from "../../codemode/handoff-signal.js"
 import { Environment } from "../../environment/index.js"
 import { Flag } from "../../flag.js"
 import { LocationLifecycle } from "../../location-lifecycle.js"
+import { LocationServiceMap } from "../../location-service-map.js"
 import { Environments } from "../../environments.js"
 import { SessionCwd } from "../cwd.js"
 import { InstructionState } from "../instruction-state.js"
@@ -18,6 +19,7 @@ import { CodeModeRepl } from "../../codemode/repl.js"
 import { SessionContext } from "../context.js"
 import { SessionEvent } from "../event.js"
 import { SessionInbox } from "../inbox.js"
+import { SessionRoots } from "../root.js"
 import { SessionBackground } from "../background.js"
 import { Job } from "../../job.js"
 import { SessionHistory } from "../history.js"
@@ -638,5 +640,7 @@ export const node = makeLocationNode({
     CodeModeRepl.node,
     ToolOutput.node,
     Database.node,
+    LocationServiceMap.node,
+    SessionRoots.node,
   ],
 })

@@ -5,7 +5,11 @@ import type { Agent } from "@opencode/schema/agent"
 import { Cause, Clock, Context, Data, Deferred, Effect, Exit, Fiber, Option, Stream } from "effect"
 import { SessionError } from "@opencode/schema/session-error"
 import { Bus } from "../../bus.js"
+import { Flag } from "../../flag.js"
+import { LocationServiceMap } from "../../location-service-map.js"
 import { Snapshot } from "../../snapshot.js"
+import { SessionRoots } from "../root.js"
+import { captureRootEnds, captureSessionRoots } from "../root-snapshot.js"
 import { Tool } from "../../tool.js"
 import { ToolOutput } from "../../tool-output.js"
 import { StepFailedError } from "../error.js"
@@ -77,12 +81,19 @@ export const make = Effect.gen(function* () {
   const bus = yield* Bus.Service
   const llm = yield* AI.Service
   const snapshots = yield* Snapshot.Service
+  const locations = Option.getOrUndefined(yield* Effect.serviceOption(LocationServiceMap.Service))
+  const flags = Option.getOrUndefined(yield* Effect.serviceOption(Flag.Service))
+  const rootsService = Option.getOrUndefined(yield* Effect.serviceOption(SessionRoots.Service))
   const toolOutput = yield* ToolOutput.Service
 
   const attempt = Effect.fn("SessionStep.attempt")(function* (input: Input) {
     // The start snapshot only has to exist before local tools run, which cannot happen before Step.Started,
-    // so it is captured while the provider request is in flight instead of delaying it.
+    // so it is captured while the provider request is in flight instead of delaying it. Extra roots are a
+    // side capture: it must never delay or gate the snapshot the interrupted-step bookkeeping reads.
     const pendingStartSnapshot = yield* snapshots.capture().pipe(Effect.forkScoped)
+    const pendingRoots = yield* (
+      locations ? captureSessionRoots(input.sessionID, locations, flags, rootsService) : Effect.succeed(undefined)
+    ).pipe(Effect.forkScoped)
     const started = yield* Clock.currentTimeMillis
     let firstOutputAt: number | undefined
     const modelAttributes = {
@@ -103,6 +114,7 @@ export const make = Effect.gen(function* () {
       credentialID: input.model.credentialID,
       metadataKey,
       pendingSnapshot: Fiber.join(pendingStartSnapshot),
+      pendingRoots: Fiber.join(pendingRoots),
       started,
     })
     let endsTurn = false
@@ -376,7 +388,12 @@ export const make = Effect.gen(function* () {
         const record = publisher.record()
         if (record.finish || record.failure) {
           const startSnapshot = yield* Fiber.join(pendingStartSnapshot)
+          const startRoots = yield* Effect.orElseSucceed(Fiber.join(pendingRoots), () => undefined)
           const snapshot = yield* snapshots.capture()
+          const roots =
+            startRoots && locations
+              ? yield* captureRootEnds(startRoots, locations)
+              : undefined
           const files =
             startSnapshot && snapshot
               ? startSnapshot === snapshot
@@ -387,7 +404,7 @@ export const make = Effect.gen(function* () {
               : undefined
           const usage = record.finish ? SessionUsage.record(record.finish.usage, input.model.cost) : undefined
           if (usage) yield* Effect.annotateCurrentSpan("opencode.usage.cost_usd", usage.cost)
-          if (record.failure) yield* publisher.publishStepFailure({ ...usage, snapshot, files })
+          if (record.failure) yield* publisher.publishStepFailure({ ...usage, snapshot, files, roots })
           if (record.finish && usage && !record.failure)
             yield* bus.publish(SessionEvent.Step.Ended, {
               sessionID: input.sessionID,
@@ -398,6 +415,7 @@ export const make = Effect.gen(function* () {
               ...usage,
               snapshot,
               files,
+              roots,
             })
         }
 

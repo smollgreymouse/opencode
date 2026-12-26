@@ -26,9 +26,9 @@ import type { Event } from "@opencode/schema/event"
 import type { EventLog } from "@opencode/schema/event-log"
 import type { Workspace } from "@opencode/schema/workspace"
 import type { Instruction } from "@opencode/schema/instruction"
-import type { Snapshot } from "@opencode/schema/snapshot"
 import type { Credential } from "@opencode/schema/credential"
 import type { Shell } from "@opencode/schema/shell"
+import type { Snapshot } from "@opencode/schema/snapshot"
 import type { Generate } from "@opencode/schema/generate"
 import type { Provider } from "@opencode/schema/provider"
 import type { Integration } from "@opencode/schema/integration"
@@ -302,7 +302,19 @@ export type SessionDiffInput = {
   readonly to?: SessionMessage.ID | undefined
   readonly context?: number | undefined
 }
-export type SessionDiffOutput = ReadonlyArray<FileDiff.Info>
+export type SessionDiffOutput =
+  | ReadonlyArray<FileDiff.Info>
+  | {
+      readonly files: ReadonlyArray<FileDiff.Info>
+      readonly roots?:
+        | ReadonlyArray<{
+            readonly rootID: string
+            readonly display: string
+            readonly directory: AbsolutePath
+            readonly files: ReadonlyArray<FileDiff.Info>
+          }>
+        | undefined
+    }
 export type SessionDiffOperation<E = never> = (input: SessionDiffInput) => Effect.Effect<SessionDiffOutput, E>
 
 export type SessionInboxListInput = { readonly sessionID: Session.ID }
@@ -737,6 +749,24 @@ export type ExperimentalSessionLogOutput =
             readonly location: { readonly directory: AbsolutePath; readonly workspaceID?: Workspace.ID | undefined }
             readonly projectID: Project.ID
             readonly subpath?: RelativePath | undefined
+            readonly rootRevision?: number | undefined
+          }
+        }
+      | {
+          readonly id: Event.ID
+          readonly created: number
+          readonly metadata?: { readonly [x: string]: unknown } | undefined
+          readonly type: "session.root_selection.updated"
+          readonly durable: { readonly aggregateID: string; readonly seq: Event.Seq; readonly version: Event.Version }
+          readonly location?:
+            | { readonly directory: AbsolutePath; readonly workspaceID?: Workspace.ID | undefined }
+            | undefined
+          readonly data: {
+            readonly sessionID: Session.ID
+            readonly rootID: string
+            readonly directory: AbsolutePath
+            readonly previousDirectory?: AbsolutePath | undefined
+            readonly rootRevision: number
           }
         }
       | {
@@ -1035,6 +1065,7 @@ export type ExperimentalSessionLogOutput =
             readonly model: Model.Ref
             readonly credentialID?: Credential.ID | undefined
             readonly snapshot?: Snapshot.ID | undefined
+            readonly roots?: { readonly [x: string]: ReadonlyArray<Snapshot.RootSnapshot> } | undefined
             readonly started: number
           }
         }
@@ -1084,6 +1115,7 @@ export type ExperimentalSessionLogOutput =
             }
             readonly snapshot?: Snapshot.ID | undefined
             readonly files?: ReadonlyArray<RelativePath> | undefined
+            readonly roots?: { readonly [x: string]: ReadonlyArray<Snapshot.RootSnapshot> } | undefined
           }
         }
       | {
@@ -1119,6 +1151,7 @@ export type ExperimentalSessionLogOutput =
               | undefined
             readonly snapshot?: Snapshot.ID | undefined
             readonly files?: ReadonlyArray<RelativePath> | undefined
+            readonly roots?: { readonly [x: string]: ReadonlyArray<Snapshot.RootSnapshot> } | undefined
           }
         }
       | {
@@ -1525,6 +1558,71 @@ export interface ExperimentalSessionApi<E = never> {
     }
   }
   readonly log: ExperimentalSessionLogOperation<E>
+}
+
+export type ExperimentalSessionRootListInput = { readonly sessionID: Session.ID }
+export type ExperimentalSessionRootListOutput = {
+  readonly revision: number
+  readonly roots: ReadonlyArray<{
+    readonly rootID: string
+    readonly rootKey: string
+    readonly kind: "main" | "reference"
+    readonly aliases: ReadonlyArray<string>
+    readonly configuredDirectory: AbsolutePath
+    readonly configuredDirectories?: ReadonlyArray<AbsolutePath> | undefined
+    readonly baseDirectory: AbsolutePath
+    readonly directory: AbsolutePath
+    readonly projectID: Project.ID
+    readonly display: string
+    readonly baseName: string
+    readonly worktreeName?: string | undefined
+    readonly isGit: boolean
+    readonly history: ReadonlyArray<{
+      readonly directory: AbsolutePath
+      readonly selected: boolean
+      readonly lastSeen: number
+    }>
+  }>
+}
+export type ExperimentalSessionRootListOperation<E = never> = (
+  input: ExperimentalSessionRootListInput,
+) => Effect.Effect<ExperimentalSessionRootListOutput, E>
+
+export type ExperimentalSessionRootSwitchInput = {
+  readonly sessionID: Session.ID
+  readonly rootID: string
+  readonly directory: AbsolutePath
+}
+export type ExperimentalSessionRootSwitchOutput = {
+  readonly revision: number
+  readonly roots: ReadonlyArray<{
+    readonly rootID: string
+    readonly rootKey: string
+    readonly kind: "main" | "reference"
+    readonly aliases: ReadonlyArray<string>
+    readonly configuredDirectory: AbsolutePath
+    readonly configuredDirectories?: ReadonlyArray<AbsolutePath> | undefined
+    readonly baseDirectory: AbsolutePath
+    readonly directory: AbsolutePath
+    readonly projectID: Project.ID
+    readonly display: string
+    readonly baseName: string
+    readonly worktreeName?: string | undefined
+    readonly isGit: boolean
+    readonly history: ReadonlyArray<{
+      readonly directory: AbsolutePath
+      readonly selected: boolean
+      readonly lastSeen: number
+    }>
+  }>
+}
+export type ExperimentalSessionRootSwitchOperation<E = never> = (
+  input: ExperimentalSessionRootSwitchInput,
+) => Effect.Effect<ExperimentalSessionRootSwitchOutput, E>
+
+export interface ExperimentalSessionRootApi<E = never> {
+  readonly list: ExperimentalSessionRootListOperation<E>
+  readonly switch: ExperimentalSessionRootSwitchOperation<E>
 }
 
 export type MessageListInput = {
@@ -2239,6 +2337,7 @@ export type EventSubscribeInput = {
         | "session.agent.selected"
         | "session.model.selected"
         | "session.moved"
+        | "session.root_selection.updated"
         | "session.renamed"
         | "session.metadata.updated"
         | "session.permissions"
@@ -3589,6 +3688,7 @@ export interface AppApi<E = never> {
   readonly session: SessionApi<E>
   readonly experimental: ExperimentalApi<E> & {
     readonly session: ExperimentalSessionApi<E>
+    readonly "session-root": ExperimentalSessionRootApi<E>
     readonly generate: ExperimentalGenerateApi<E>
     readonly voice: ExperimentalVoiceApi<E>
     readonly integration: ExperimentalIntegrationApi<E>

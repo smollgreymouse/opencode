@@ -15,6 +15,7 @@ import type { PermissionDomain } from "./permission.js"
 import type { ProviderDomain } from "./provider.js"
 import type { ExperimentalPushDomain } from "./push.js"
 import type { ReferenceDomain } from "./reference.js"
+import type { RootsDomain } from "./roots.js"
 import type { RpcDomain } from "./rpc.js"
 import type { SessionDomain } from "./session.js"
 import type { ShellDomain } from "./shell.js"
@@ -56,6 +57,7 @@ export interface Context {
   readonly plugin: Pick<PluginApi<unknown>, "list">
   readonly provider: ProviderDomain
   readonly reference: ReferenceDomain
+  readonly roots: RootsDomain
   readonly rpc: RpcDomain
   readonly session: SessionDomain
   readonly shell: ShellDomain

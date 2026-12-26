@@ -236,6 +236,7 @@ export const Assistant = Schema.Struct({
     start: Snapshot.ID.pipe(optional),
     end: Snapshot.ID.pipe(optional),
     files: Schema.Array(RelativePath).pipe(optional),
+    roots: Schema.Record(Schema.String, Schema.Array(Snapshot.RootSnapshot)).pipe(optional),
   }).pipe(optional),
   finish: FinishReason.pipe(optional),
   rawFinish: Schema.String.pipe(optional),

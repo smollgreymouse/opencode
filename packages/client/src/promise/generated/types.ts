@@ -233,6 +233,10 @@ export type SessionMessageToolStateRunning1 = {
   data?: JsonValue
 }
 
+export type SessionRootRootID = string
+
+export type SessionRootRootKey = string
+
 export type ModelType =
   | "chat"
   | "decision"
@@ -536,6 +540,12 @@ export type ConfigShellOption = { path: string; name: string; acceptable: boolea
 
 export type LocationPublicRef = { directory: AbsolutePath }
 
+export type SessionRootHistoryEntry = {
+  directory: AbsolutePath
+  selected: boolean
+  lastSeen: number | "Infinity" | "-Infinity" | "NaN"
+}
+
 export type FileSystemWrite = { path: AbsolutePath }
 
 export type ReferenceLocalSource = { type: "local"; path: AbsolutePath }
@@ -625,11 +635,25 @@ export type SessionGenerateResponse = { data: { text: string; tokens: TokenUsage
 
 export type FileSystemEntry = { path: RelativePath; type: "file" | "directory" }
 
+export type SnapshotRootSnapshot = {
+  directory: AbsolutePath
+  start?: SnapshotID
+  end?: SnapshotID
+  files?: Array<RelativePath>
+}
+
 export type SessionRevert = {
   messageID: SessionMessageID
   partID?: string
   snapshot?: SnapshotID
   files?: Array<FileDiffInfo>
+}
+
+export type SessionTurnDiffRoot = {
+  rootID: string
+  display: string
+  directory: AbsolutePath
+  files: Array<FileDiffInfo>
 }
 
 export type GenerateImageOutput2 = { type: "image"; data: PromptBase64; mime: string; name?: string }
@@ -1382,6 +1406,23 @@ export type V2EventServerConnected = {
   data: { stream?: string | undefined }
 }
 
+export type SessionRootInfo = {
+  rootID: SessionRootRootID
+  rootKey: SessionRootRootKey
+  kind: "main" | "reference"
+  aliases: Array<string>
+  configuredDirectory: AbsolutePath
+  configuredDirectories?: Array<AbsolutePath>
+  baseDirectory: AbsolutePath
+  directory: AbsolutePath
+  projectID: ProjectID
+  display: string
+  baseName: string
+  worktreeName?: string
+  isGit: boolean
+  history: Array<SessionRootHistoryEntry>
+}
+
 export type ReferenceSource = ReferenceLocalSource | ReferenceGitSource
 
 export type WorktreeList = Array<WorktreeDirectory>
@@ -1479,6 +1520,8 @@ export type UsageLimitsBudget = {
   shared: boolean
   resetsAt: number
 }
+
+export type SessionTurnDiff = Array<FileDiffInfo> | { files: Array<FileDiffInfo>; roots?: Array<SessionTurnDiffRoot> }
 
 export type GenerateImageResult = {
   images: Array<GenerateImageOutput2>
@@ -1601,7 +1644,29 @@ export type SessionMoved = {
   type: "session.moved"
   durable: { aggregateID: string; seq: EventSeq; version: 1 }
   location?: LocationRef
-  data: { sessionID: SessionID; location: LocationRef; projectID: ProjectID; subpath?: RelativePath }
+  data: {
+    sessionID: SessionID
+    location: LocationRef
+    projectID: ProjectID
+    subpath?: RelativePath
+    rootRevision?: number
+  }
+}
+
+export type SessionRootSelectionUpdated = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "session.root_selection.updated"
+  durable: { aggregateID: string; seq: EventSeq; version: 1 }
+  location?: LocationRef
+  data: {
+    sessionID: SessionID
+    rootID: string
+    directory: AbsolutePath
+    previousDirectory?: AbsolutePath
+    rootRevision: number
+  }
 }
 
 export type SessionRenamed = {
@@ -1820,6 +1885,7 @@ export type SessionStepStarted = {
     model: ModelRef
     credentialID?: CredentialID
     snapshot?: SnapshotID
+    roots?: { [x: string]: Array<SnapshotRootSnapshot> }
     started: number
   }
 }
@@ -1861,6 +1927,7 @@ export type SessionStepEnded = {
     tokens: TokenUsageInfo
     snapshot?: SnapshotID
     files?: Array<RelativePath>
+    roots?: { [x: string]: Array<SnapshotRootSnapshot> }
   }
 }
 
@@ -1882,6 +1949,7 @@ export type SessionStepFailed = {
     tokens?: TokenUsageInfo
     snapshot?: SnapshotID
     files?: Array<RelativePath>
+    roots?: { [x: string]: Array<SnapshotRootSnapshot> }
   }
 }
 
@@ -2789,6 +2857,8 @@ export type SessionInboxMove = {
   payload: SessionInboxMovePayload
 }
 
+export type SessionRootList = { revision: number; roots: Array<SessionRootInfo> }
+
 export type ReferenceInfo = {
   name: string
   path: AbsolutePath
@@ -2874,6 +2944,7 @@ export type SessionInfo = {
   time: { created: number; updated: number; busy?: number; idle?: number; viewed?: number; archived?: number }
   title?: string
   subpath?: RelativePath
+  rootRevision?: number
   metadata?: SessionMetadata
   permissions?: PermissionRuleset
   revert?: SessionRevert
@@ -3146,6 +3217,8 @@ export type ConfigEntry =
           rich_media?: boolean
           mcp_apps?: boolean
           sidebar_multi_select?: boolean
+          worktree_roots?: boolean
+          turn_diff_extra_roots?: boolean
           video_generate?:
             | boolean
             | { model?: ConfigModelShort | { providerID: string; model: string; variant?: string }; duration?: number }
@@ -3318,6 +3391,8 @@ export type SpacePage = SpaceSnapshot | SpaceDelta
 
 export type PushInfo = { settings: PushSettings; devices: Array<PushDevice>; sessions: { [x: string]: PushBell } }
 
+export type SessionRootResponse = { data: SessionRootList }
+
 export type AgentInfo = {
   id: AgentID
   name: string
@@ -3371,7 +3446,12 @@ export type SessionMessageAssistant = {
   model: ModelRef
   credentialID?: CredentialID
   content: Array<SessionMessageAssistantText | SessionMessageAssistantReasoning | SessionMessageAssistantTool>
-  snapshot?: { start?: SnapshotID; end?: SnapshotID; files?: Array<RelativePath> }
+  snapshot?: {
+    start?: SnapshotID
+    end?: SnapshotID
+    files?: Array<RelativePath>
+    roots?: { [x: string]: Array<SnapshotRootSnapshot> }
+  }
   finish?: "stop" | "length" | "tool-calls" | "content-filter" | "error" | "unknown"
   rawFinish?: string
   native?: SessionMessageNative
@@ -3495,6 +3575,7 @@ export type SessionEventDurable =
   | SessionAgentSelected
   | SessionModelSelected
   | SessionMoved
+  | SessionRootSelectionUpdated
   | SessionRenamed
   | SessionMetadataUpdated
   | SessionPermissions
@@ -3554,6 +3635,7 @@ export type V2Event =
   | SessionAgentSelected
   | SessionModelSelected
   | SessionMoved
+  | SessionRootSelectionUpdated
   | SessionRenamed
   | SessionMetadataUpdated
   | SessionPermissions
@@ -4250,7 +4332,7 @@ export type SessionDiffInput = {
   readonly context?: number | undefined
 }
 
-export type SessionDiffOutput = { data: Array<FileDiffInfo> }["data"]
+export type SessionDiffOutput = { data: SessionTurnDiff }["data"]
 
 export type SessionInboxListInput = { readonly sessionID: string }
 
@@ -4593,6 +4675,7 @@ export type ExperimentalSessionImportInput = {
     }
     readonly title?: string
     readonly subpath?: string
+    readonly rootRevision?: number
     readonly metadata?: { readonly [x: string]: JsonValue }
     readonly permissions?: ReadonlyArray<{
       readonly action: string
@@ -4688,6 +4771,18 @@ export type ExperimentalSessionLogInput = {
 }
 
 export type ExperimentalSessionLogOutput = SessionLogItem
+
+export type ExperimentalSessionRootListInput = { readonly sessionID: string }
+
+export type ExperimentalSessionRootListOutput = SessionRootResponse["data"]
+
+export type ExperimentalSessionRootSwitchInput = {
+  readonly sessionID: string
+  readonly rootID: string
+  readonly directory: string
+}
+
+export type ExperimentalSessionRootSwitchOutput = SessionRootResponse["data"]
 
 export type MessageListInput = {
   readonly sessionID: string
@@ -5231,6 +5326,7 @@ export type EventSubscribeInput = {
         | "session.agent.selected"
         | "session.model.selected"
         | "session.moved"
+        | "session.root_selection.updated"
         | "session.renamed"
         | "session.metadata.updated"
         | "session.permissions"

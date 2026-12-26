@@ -9,6 +9,7 @@ pub mod delimited;
 mod diff_json;
 pub mod label_find;
 pub mod review;
+mod review_turn;
 
 /// Bigger rendered previews (Markdown, CSV/TSV tables, inert HTML, Mermaid diagrams) fall back
 /// to the virtualized source viewer above this byte threshold (1 MiB).
@@ -18,6 +19,7 @@ pub use delimited::Table;
 pub use label_find::{Document, LabelDoc, LabelFind, TableFind};
 pub use review::{
     ChangeList, ChangeMode, FetchedDiffs, FetchedVcs, PreparedReview, ReviewFetchSpec, ReviewFileMeta,
+    TurnRootTarget,
     build_change_tree, collapsed_folders, encode_fs_path, encode_uri_component, fetch_live_diff_only,
     fetch_live_file_text, fetch_live_vcs, filter_review_files, insert_folder_nodes,
     listed_paths, load_fixture_diffs, normalize_path, parse_diff_entry, parse_diff_list,

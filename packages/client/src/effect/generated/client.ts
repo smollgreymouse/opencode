@@ -115,6 +115,10 @@ import type {
   ExperimentalSessionInstructionsEntryRemoveOutput,
   ExperimentalSessionLogInput,
   ExperimentalSessionLogOutput,
+  ExperimentalSessionRootListInput,
+  ExperimentalSessionRootListOutput,
+  ExperimentalSessionRootSwitchInput,
+  ExperimentalSessionRootSwitchOutput,
   MessageListInput,
   MessageListOutput,
   ModelListInput,
@@ -1019,6 +1023,32 @@ const adaptGroupExperimentalSession = (raw: RawClient["server.session"]) => ({
     },
   },
   log: EndpointExperimentalSessionLog(raw),
+})
+
+const EndpointExperimentalSessionRootList =
+  (raw: RawClient["server.session-root"]) => (input: ExperimentalSessionRootListInput) =>
+    preserveEffect<ExperimentalSessionRootListOutput>()(
+      raw["session-root.list"]({ params: { sessionID: input["sessionID"] } }).pipe(
+        Effect.mapError(mapClientError),
+        Effect.map((value) => value.data),
+      ),
+    )
+
+const EndpointExperimentalSessionRootSwitch =
+  (raw: RawClient["server.session-root"]) => (input: ExperimentalSessionRootSwitchInput) =>
+    preserveEffect<ExperimentalSessionRootSwitchOutput>()(
+      raw["session-root.switch"]({
+        params: { sessionID: input["sessionID"] },
+        payload: { rootID: input["rootID"], directory: input["directory"] },
+      }).pipe(
+        Effect.mapError(mapClientError),
+        Effect.map((value) => value.data),
+      ),
+    )
+
+const adaptGroupExperimentalSessionRoot = (raw: RawClient["server.session-root"]) => ({
+  list: EndpointExperimentalSessionRootList(raw),
+  switch: EndpointExperimentalSessionRootSwitch(raw),
 })
 
 const EndpointMessageList = (raw: RawClient["server.message"]) => (input: MessageListInput) =>
@@ -2524,6 +2554,7 @@ const adaptClient = (raw: RawClient) => {
     experimental: {
       ...adaptGroupExperimental(raw["server.experimental"]),
       session: adaptGroupExperimentalSession(raw["server.session"]),
+      "session-root": adaptGroupExperimentalSessionRoot(raw["server.session-root"]),
       generate: adaptGroupExperimentalGenerate(raw["server.generate"]),
       voice: adaptGroupExperimentalVoice(raw["server.voice"]),
       integration: adaptGroupExperimentalIntegration(raw["server.integration"]),

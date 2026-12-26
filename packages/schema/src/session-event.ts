@@ -6,7 +6,7 @@ import { Event } from "./event.js"
 import { FinishReason } from "./llm.js"
 import { Content } from "./tool.js"
 import { Model } from "./model.js"
-import { NonNegativeInt, PositiveInt, RelativePath } from "./schema.js"
+import { AbsolutePath, NonNegativeInt, PositiveInt, RelativePath } from "./schema.js"
 import { SessionID } from "./session-id.js"
 import { SessionMetadata } from "./session-metadata.js"
 import { Location } from "./location.js"
@@ -85,9 +85,23 @@ export const Moved = Event.durable({
   schema: {
     ...Base,
     ...SessionInbox.MovePayload.fields,
+    rootRevision: NonNegativeInt.pipe(optional),
   },
 })
 export type Moved = typeof Moved.Type
+
+export const RootSelectionUpdated = Event.durable({
+  type: "session.root_selection.updated",
+  ...options,
+  schema: {
+    ...Base,
+    rootID: Schema.String,
+    directory: AbsolutePath,
+    previousDirectory: AbsolutePath.pipe(optional),
+    rootRevision: NonNegativeInt,
+  },
+})
+export type RootSelectionUpdated = typeof RootSelectionUpdated.Type
 
 export const Renamed = Event.durable({
   type: "session.renamed",
@@ -341,6 +355,7 @@ export namespace Step {
       model: Model.Ref,
       credentialID: SessionMessage.Assistant.fields.credentialID,
       snapshot: Snapshot.ID.pipe(optional),
+      roots: Schema.Record(Schema.String, Schema.Array(Snapshot.RootSnapshot)).pipe(optional),
       /** Request dispatch time, before waiting for provider output. */
       started: NonNegativeInt,
     },
@@ -382,6 +397,7 @@ export namespace Step {
       tokens: TokenUsage.Info,
       snapshot: Snapshot.ID.pipe(optional),
       files: Schema.Array(RelativePath).pipe(optional),
+      roots: Schema.Record(Schema.String, Schema.Array(Snapshot.RootSnapshot)).pipe(optional),
     },
   })
   export type Ended = typeof Ended.Type
@@ -400,6 +416,7 @@ export namespace Step {
       tokens: TokenUsage.Info.pipe(optional),
       snapshot: Snapshot.ID.pipe(optional),
       files: Schema.Array(RelativePath).pipe(optional),
+      roots: Schema.Record(Schema.String, Schema.Array(Snapshot.RootSnapshot)).pipe(optional),
     },
   })
   export type Failed = typeof Failed.Type
@@ -683,6 +700,7 @@ export const Definitions = Event.inventory(
   AgentSelected,
   ModelSelected,
   Moved,
+  RootSelectionUpdated,
   Renamed,
   MetadataUpdated,
   Permissions,

@@ -9,7 +9,7 @@ import { TokenUsage } from "@opencode/schema/token-usage"
 import { Money } from "@opencode/schema/money"
 import { InstructionEntry } from "@opencode/schema/instruction-entry"
 import { Project } from "@opencode/schema/project"
-import { DateTimeUtcFromMillis, NonNegativeInt, optional, PositiveInt } from "@opencode/schema/schema"
+import { AbsolutePath, DateTimeUtcFromMillis, NonNegativeInt, optional, PositiveInt } from "@opencode/schema/schema"
 import { Event } from "@opencode/schema/event"
 import { SessionLegacy } from "@opencode/schema/session-legacy"
 import { Context, Schema, SchemaGetter, Struct } from "effect"
@@ -73,6 +73,21 @@ const PublicInboxInfo = Schema.Union([
   SessionInbox.Compaction,
   PublicMove,
 ]).annotate({ identifier: "Session.Inbox.Info" })
+
+const SessionTurnRoot = Schema.Struct({
+  rootID: Schema.String,
+  display: Schema.String,
+  directory: AbsolutePath,
+  files: Schema.Array(FileDiff.Info),
+}).annotate({ identifier: "Session.TurnDiffRoot" })
+
+const SessionDiffData = Schema.Union([
+  Schema.Array(FileDiff.Info),
+  Schema.Struct({
+    files: Schema.Array(FileDiff.Info),
+    roots: Schema.Array(SessionTurnRoot).pipe(optional),
+  }),
+]).annotate({ identifier: "Session.TurnDiff" })
 
 /** Experimental: the `session.inbox.list` response for clients that opt into `experimental-media-uri`. */
 export const SessionMediaInboxResponse = Schema.Struct({
@@ -693,7 +708,7 @@ export const makeSessionGroup = <I extends HttpApiMiddleware.AnyId, S, FormI ext
             description: "Unchanged lines around each hunk. Omit for full-file patches.",
           }),
         }),
-        success: Schema.Struct({ data: Schema.Array(FileDiff.Info) }),
+        success: Schema.Struct({ data: SessionDiffData }),
         error: [InvalidRequestError, MessageNotFoundError, SessionNotFoundError, UnknownError, LocationNotFoundError],
       }).annotateMerge(
         OpenApi.annotations({

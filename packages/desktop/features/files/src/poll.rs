@@ -35,6 +35,17 @@ pub fn poll_reply_links(host: &dyn FilesHost, tx: &mut Tx) -> bool {
 /// Lands the folder listings, file loads and finds the panel asked for.
 pub fn poll_files(host: &mut dyn FilesHost, tx: &mut Tx) -> bool {
     let mut changed = false;
+    if let Some(sid) = host.active_session_id().map(str::to_owned) {
+        host.ensure_session_roots(&sid);
+        let revision = host.session_root_snapshot(&sid).map(|list| list.revision);
+        let previous = host.files().sessions.get(&sid).and_then(|ws| ws.roots_revision);
+        if revision.is_some() && revision != previous {
+            let _ = host.files_mut().clear_session_binding(&sid, false);
+            ops::ensure_workspace_files(host, &sid);
+            tx.instant();
+            changed = true;
+        }
+    }
     if opencode_code_view::any_pending_docs() {
         changed |= poll_syntax_highlights(host, tx);
     }
