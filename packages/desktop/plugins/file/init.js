@@ -18,12 +18,16 @@ module.exports = plugin.defineWindow((ctx) => {
     const Workspace = ctx.GetService("Workspace");
     const Diff = ctx.GetService("Diff");
     const Contracts = ctx.GetService("Contracts");
+    const Store = ctx.GetService("Store");
+    const Menu = ctx.GetService("Menu");
     const env = {
         I18n,
+        Menu,
         Layout,
         Workspace,
         Diff,
         changes: Contracts.Use("review.changes"),
+        filesView: Store.Value("files", { rootsMode: "expand", rootSort: "main-first" }),
         // Editor 0 of the built-in `file` plugin: synced by host `open_file_picker` prefills.
         filter: ctx.CreateEditor(""),
     };

@@ -162,6 +162,8 @@ export interface ActivateOptions {
 export interface Interface {
   readonly list: (input?: ListInput) => Effect.Effect<ReadonlyArray<Info>>
   readonly update: (input: UpdateInput) => Effect.Effect<Info, NotFoundError>
+  /** The project-managed multi-root references stored on project `projectID`. */
+  readonly references: (projectID: ID) => Effect.Effect<ReadonlyArray<ProjectSchema.ManagedReference>>
   /** Records Project activity for recency ordering, at most once per minute per Project. */
   readonly activate: (projectID: ID, options?: ActivateOptions) => Effect.Effect<void>
   /** Resolves the owning Project, persisting it unless `persist` is false. */
@@ -188,6 +190,7 @@ function fromRow(row: typeof ProjectTable.$inferSelect): Info {
     name: row.name ?? undefined,
     icon,
     commands: row.commands ?? undefined,
+    ...(row.references && row.references.length > 0 ? { experimental: { references: row.references } } : {}),
     time: {
       created: row.time_created,
       updated: row.time_updated,
@@ -484,6 +487,16 @@ const layer = Layer.effect(
       return rows.map(fromRow)
     })
 
+    const references = Effect.fn("Project.references")(function* (projectID: ID) {
+      const row = yield* db
+        .select({ references: ProjectTable.references })
+        .from(ProjectTable)
+        .where(and(visibleProject, eq(ProjectTable.id, projectID)))
+        .get()
+        .pipe(Effect.orDie)
+      return row?.references ?? []
+    })
+
     const update = Effect.fn("Project.update")(function* (input: UpdateInput) {
       const row = yield* db
         .update(ProjectTable)
@@ -497,6 +510,12 @@ const layer = Layer.effect(
               ? undefined
               : input.commands.start
                 ? { start: input.commands.start }
+                : null,
+          references:
+            input.experimental?.references === undefined
+              ? undefined
+              : input.experimental.references.length > 0
+                ? [...input.experimental.references]
                 : null,
           time_updated: Date.now(),
         })
@@ -884,7 +903,7 @@ const layer = Layer.effect(
       )
     })
 
-    return Service.of({ list, update, activate, resolve, sweep })
+    return Service.of({ list, update, references, activate, resolve, sweep })
   }),
 )
 

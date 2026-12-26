@@ -653,6 +653,13 @@ pub fn wait_fixture(app: &TestApp, name: &str) {
     app.wait_until(WAIT, || {
         opencode_parity::compare(&expected, &opencode_parity::Fixture::from_capture(&app.render())).is_equal()
     });
+    // Fork-only: on slower runners the render after the wait can catch an animation frame the matched
+    // frame did not show (a spinner flip); let it settle before the strict assert. Dropped upstream.
+    if !opencode_parity::compare(&expected, &opencode_parity::Fixture::from_capture(&app.render())).is_equal() {
+        app.wait_until(WAIT, || {
+            opencode_parity::compare(&expected, &opencode_parity::Fixture::from_capture(&app.render())).is_equal()
+        });
+    }
     opencode_parity::assert_fixture(&app.render(), name);
 }
 

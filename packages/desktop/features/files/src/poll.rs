@@ -56,6 +56,12 @@ pub fn poll_files(host: &mut dyn FilesHost, tx: &mut Tx) -> bool {
         batches.set(batches.get().saturating_sub(1));
         changed |= path_index::apply_dir_batch(host, batch, tx);
     }
+    if let Some(answer) = host.files().refs_fetch.take()
+        && crate::references::apply_fetched_refs(host, answer)
+    {
+        tx.instant();
+        changed = true;
+    }
     let mut should_trim_images = false;
     let mut should_trim_caches = false;
     if !host.files_untracked().pending_script_reads.borrow().is_empty() {

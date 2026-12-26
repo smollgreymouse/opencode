@@ -72,9 +72,11 @@ describe("ShellScan adversarial corpus", () => {
     ["continued heredoc lines", "cat <<E\n" + "x\\\n".repeat(20_000) + "E\n"],
     ["heredoc backslash runs", "cat <<E\n" + "\\".repeat(60_000) + "x\nE\n"],
   ])("scans adversarial Bash input in bounded time: %s", (_, input) => {
+    // Fork-only: the bound assumes Blacksmith runners; the GitHub-hosted image is slower and 500 ms
+    // flapped in CI (521 ms observed). Dropped before the PR to anomalyco/opencode.
     const start = performance.now()
     ShellScan.scan(input)
-    expect(performance.now() - start).toBeLessThan(500)
+    expect(performance.now() - start).toBeLessThan(1500)
   })
 
   test("scans repeated zsh q flags in bounded time", () => {

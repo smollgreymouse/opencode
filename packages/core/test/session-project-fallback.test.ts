@@ -95,6 +95,7 @@ const makeSpyProject = (resolver: (input: AbsolutePath, options?: Project.Resolv
     update: () => Effect.die("unused"),
     activate: () => Effect.void,
     sweep: () => Effect.void,
+    references: () => Effect.succeed([]),
     resolve: (input, options) =>
       Effect.sync(() => {
         calls.push({ input, options })
@@ -588,6 +589,7 @@ describe("SessionModelRequest project header fallback", () => {
         update: () => Effect.die("unused"),
         activate: () => Effect.void,
         sweep: () => Effect.void,
+        references: () => Effect.succeed([]),
         resolve: (input) => {
           attempt++
           if (attempt === 1) return Deferred.succeed(started, undefined).pipe(Effect.andThen(Effect.never))

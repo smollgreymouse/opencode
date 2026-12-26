@@ -16,6 +16,10 @@ use super::super::services::with_app;
 use super::{handle_field, p, set_str_field, vmx_of};
 use crate::App;
 
+mod hash;
+
+use hash::{hash_doc_state, hash_image_state, hash_pdf_state, hash_path_map, hash_tree_header};
+
 /// Built-in file plugin id and its filter editor index (`filter: ctx.CreateEditor("")` in
 /// `plugins/file/init.js`).
 const PLUGIN: &str = "file";
@@ -512,85 +516,6 @@ fn session_for(app: &App, directory: &str) -> Option<String> {
         })
 }
 
-/// Streams `StageZoom`'s `Debug` output directly into `h` without heap allocation (its `zoom`,
-/// `pan`, `gesture`, and `geom` fields are private inside `rune_kit`).
-fn hash_stage_zoom(zoom: &rune_kit::StageZoom, h: &mut impl Hasher) {
-    use std::fmt::Write as _;
-    struct HashFmt<'a, H>(&'a mut H);
-    impl<H: Hasher> std::fmt::Write for HashFmt<'_, H> {
-        fn write_str(&mut self, s: &str) -> std::fmt::Result {
-            self.0.write(s.as_bytes());
-            Ok(())
-        }
-    }
-    let ok = write!(HashFmt(h), "{zoom:?}").is_ok();
-    h.write_u8(if ok { 0xff } else { 0xfe });
-}
-
-fn hash_tree_header(w: &crate::files::SessionFiles, h: &mut impl Hasher) {
-    (
-        w.tree_load.is_ready(),
-        w.tree_load.is_failed(),
-        w.tree_rev,
-        w.tree.visible_len(),
-        w.known_files.len(),
-        w.known_dirs.len(),
-        w.expanded_dirs.len(),
-        &w.search,
-        &w.highlighted_filter_path,
-    )
-        .hash(h);
-}
-
-fn hash_doc_state(
-    w: &crate::files::SessionFiles,
-    path: &str,
-    d: &opencode_code_view::CodeDocState,
-    h: &mut impl Hasher,
-) {
-    (
-        d.rev,
-        d.content(),
-        d.wrap(),
-        d.line_count(),
-        d.find_open(),
-        d.match_count(),
-        d.active_match_index(),
-        d.text().len(),
-        (rune_kit::syntax::web_ready_generation(), rune_kit::mermaid::web_ready_generation()),
-    )
-        .hash(h);
-    (&d.find_input.text, d.find_input.focused).hash(h);
-    if d.find_open() {
-        w.file_matches(path, d).hash(h);
-    }
-}
-
-fn hash_image_state(img: &crate::files::image::FileImage, h: &mut impl Hasher) {
-    let shown = img.shown();
-    (shown.id(), shown.is_ready(), shown.size(), img.shows()).hash(h);
-    hash_stage_zoom(&img.zoom, h);
-}
-
-fn hash_pdf_state(app: &App, session: &str, path: &str, pdf: &opencode_feature_files::pdf::FilePdf, h: &mut impl Hasher) {
-    (pdf.size, pdf.bytes.is_some(), crate::surfaces::files::pdf::doc_version_stamp(app, session, path)).hash(h);
-}
-
-fn hash_path_map<V>(
-    map: &std::collections::HashMap<String, V>,
-    mut f: impl FnMut(&str, &V, &mut std::hash::DefaultHasher),
-    h: &mut impl Hasher,
-) {
-    let mut acc = super::UnorderedHash::default();
-    for (path, val) in map {
-        let mut eh = std::hash::DefaultHasher::new();
-        path.hash(&mut eh);
-        f(path, val, &mut eh);
-        acc.insert_hash(eh.finish());
-    }
-    acc.finish_into(h);
-}
-
 /// The single file path the narrow Files view currently displays for `session`
 /// (`features/files/src/narrow.rs`), or `None` while browsing the tree or with no open file tab.
 fn narrow_active_path(app: &App, files: &crate::files::FilesPane, session: &str) -> Option<String> {
@@ -662,8 +587,9 @@ pub(crate) fn version_impl(app: &App, session: &str) -> u64 {
     crate::surfaces::files::code_pose_stamp(app, session).hash(&mut h);
     let active_comments = narrow_active_path(app, files, session).map(|path| {
         let server = app.comment_server_for_session(session);
+        let key = crate::line_comments::files_canonical_key(app, session, &path);
         let ver = app.kernel.slots.get(&crate::line_comments::LINE_COMMENTS).file_version_matching(
-            &server, session, crate::line_comments::Surface::Files, &path, crate::servers::runtime::same_peer_key,
+            &server, session, crate::line_comments::Surface::Files, &key, crate::servers::runtime::same_peer_key,
         );
         (path, server, ver)
     });
@@ -730,8 +656,9 @@ pub(crate) fn doc_version_impl(app: &App, session: &str, path: &str) -> u64 {
     }
     let server = app.comment_server_for_session(session);
     server.hash(&mut h);
+    let key = crate::line_comments::files_canonical_key(app, session, path);
     app.kernel.slots.get(&crate::line_comments::LINE_COMMENTS).file_version_matching(
-        &server, session, crate::line_comments::Surface::Files, path, crate::servers::runtime::same_peer_key,
+        &server, session, crate::line_comments::Surface::Files, &key, crate::servers::runtime::same_peer_key,
     ).hash(&mut h);
     h.finish()
 }
@@ -765,9 +692,8 @@ pub(crate) fn view_impl(app: &App, pal: &crate::palette::Pal, sid: &str, path: &
         return col().key(format!("file-doc-{sid}-{path}")).w_full().grow(1.0).min_h(0.0).fill(pal.bg_base);
     }
     let ws = ws_opt.unwrap_or_else(|| files.empty_session());
-    let server = app.comment_server_for_session(sid);
     let notes: std::rc::Rc<dyn crate::code_view::notes::LineNotes<App>> =
-        crate::line_comments::host::Notes::new(server, sid, crate::line_comments::Surface::Files);
+        crate::line_comments::files_notes(app, sid, crate::line_comments::Surface::Files);
     col().key(format!("file-doc-{sid}-{path}")).w_full().grow(1.0).min_h(0.0).child(
         crate::files::viewer::code_area(app, pal, sid, ws, path, true, Some(notes)),
     )

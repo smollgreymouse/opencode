@@ -8,6 +8,10 @@
 #![deny(unsafe_code)]
 
 pub(crate) mod split;
+mod roots;
+
+pub(crate) use roots::{annotation_read_target, files_canonical_key, files_doc_path, files_notes, review_doc_path, review_notes};
+use roots::open_files_comment_source;
 
 pub use opencode_feature_annotations::line_comments::{
     Discarded, Range, Spot, Surface, focused_comment_id_matching,
@@ -288,7 +292,8 @@ impl LineCommentsHost for App {
     }
     fn showing_surface(&self, server: &ServerKey, sid: &str, path: &str) -> Option<Surface> {
         if !self.is_active_comment_server(server) { return None; }
-        if self.active_file_tab().is_some_and(|(session, p)| session == sid && p.as_deref() == Some(path)) {
+        let doc = files_doc_path(self, sid, path);
+        if self.active_file_tab().is_some_and(|(session, p)| session == sid && p.as_deref() == Some(doc.as_str())) {
             return Some(Surface::Files);
         }
         crate::files::split::ready_module(self).and_then(|m| (m.lc_showing_review)(self, sid, path))
@@ -316,12 +321,7 @@ impl LineCommentsHost for App {
                 self.open_review_for_session(sid, None, None, Some(doc.as_str()), None, tx);
             }
             _ => {
-                if path.starts_with('@') {
-                    let doc = review_doc_path(self, sid, path);
-                    self.open_review_for_session(sid, None, None, Some(doc.as_str()), None, tx);
-                } else {
-                    self.open_workspace_file_source(sid, path, false, None, false, tx);
-                }
+                open_files_comment_source(self, sid, path, tx);
             }
         }
     }
@@ -548,56 +548,6 @@ impl Feature<App> for AnnotationsFeature {
     }
 }
 
-/// Notes for a review surface: its view paths (`@root/rel`) map into canonical annotation keys
-/// (main root → bare `rel`; reference root → `@configAlias/rel`; bare Turn paths stay).
-pub(crate) fn review_notes(s: &App, sid: &str, surface: Surface) -> std::rc::Rc<host::Notes> {
-    let server = s.comment_server_for_session(sid);
-    let Some(directory) = s.session_untracked(sid).map(|info| info.directory.clone()) else {
-        return host::Notes::new(server, sid, surface);
-    };
-    let main = opencode_kit::references::main_display(&directory);
-    let roots = crate::review::annotation_roots(
-        &s.kernel.slots.untracked(&crate::review::REVIEW).refs,
-        &directory,
-    );
-    let key = move |path: &str| {
-        let Some((root, rel)) = opencode_kit::references::parse_reference_path(path) else {
-            return path.to_owned();
-        };
-        if root == main {
-            return rel.to_owned();
-        }
-        roots
-            .iter()
-            .find(|(display, _)| display == root)
-            .map(|(_, alias)| opencode_kit::references::format_reference_path(alias, rel))
-            .unwrap_or_else(|| path.to_owned())
-    };
-    host::Notes::mapped(server, sid, surface, std::rc::Rc::new(key))
-}
-
-/// The review's internal doc path for a canonical annotation key (the inverse of [`review_notes`]).
-pub(crate) fn review_doc_path(s: &App, sid: &str, key: &str) -> String {
-    let Some(directory) = s.session_untracked(sid).map(|info| info.directory.clone()) else {
-        return key.to_owned();
-    };
-    let review = s.kernel.slots.untracked(&crate::review::REVIEW);
-    let main_root = review.sessions.get(sid).and_then(|sr| sr.main_root.as_deref());
-    crate::review::annotation_doc_path(&review.refs, &directory, main_root, key)
-}
-
-/// The `(directory, relative path)` a canonical annotation key reads on the server: a main-root
-/// key resolves in the session directory; a reference key `@configAlias/rel` resolves in that
-/// reference root's own path (from the review's catalog).
-pub(crate) fn annotation_read_target(s: &App, directory: &str, key: &str) -> Option<(String, String)> {
-    let Some((root, rel)) = opencode_kit::references::parse_reference_path(key) else {
-        return Some((directory.to_owned(), key.to_owned()));
-    };
-    let review = s.kernel.slots.untracked(&crate::review::REVIEW);
-    let path = review.refs.root(root)?.path.clone();
-    Some((path, rel.to_owned()))
-}
-
 pub(crate) fn other_file_impl(s: &App, spot: &Spot) -> bool {
     let doc = review_doc_path(s, &spot.session, &spot.path);
     let Some(sr) = s.kernel.slots.untracked(&crate::review::REVIEW).sessions.get(&spot.session) else { return false };
@@ -607,7 +557,10 @@ pub(crate) fn other_file_impl(s: &App, spot: &Spot) -> bool {
 
 pub(crate) fn view_selection_impl(s: &App, spot: &Spot) -> Option<Range> {
     match spot.surface {
-        Surface::Files => s.kernel.slots.get(&crate::files::FILES).sessions.get(&spot.session)?.docs.get(&spot.path).and_then(code_doc_selection),
+        Surface::Files => {
+            let doc = files_doc_path(s, &spot.session, &spot.path);
+            s.kernel.slots.get(&crate::files::FILES).sessions.get(&spot.session)?.docs.get(&doc).and_then(code_doc_selection)
+        }
         Surface::Review | Surface::Narrow => {
             let doc = review_doc_path(s, &spot.session, &spot.path);
             let sr = s.kernel.slots.get(&crate::review::REVIEW).sessions.get(&spot.session)?;
@@ -620,10 +573,11 @@ pub(crate) fn view_selection_impl(s: &App, spot: &Spot) -> Option<Range> {
 pub(crate) fn set_view_selection_impl(s: &mut App, spot: &Spot, range: Option<Range>) {
     match spot.surface {
         Surface::Files => {
+            let doc = files_doc_path(s, &spot.session, &spot.path);
             let want = range.map(|r| Range { start: r.start, end: r.end, side: None, end_side: None });
             let unchanged = s.kernel.slots.untracked(&crate::files::FILES).sessions.get(&spot.session)
-                .and_then(|w| w.docs.get(&spot.path)).is_none_or(|d| code_doc_selection(d) == want);
-            if !unchanged && let Some(d) = s.kernel.slots.get_mut(&crate::files::FILES).sessions.get_mut(&spot.session).and_then(|w| w.docs.get_mut(&spot.path)) {
+                .and_then(|w| w.docs.get(&doc)).is_none_or(|d| code_doc_selection(d) == want);
+            if !unchanged && let Some(d) = s.kernel.slots.get_mut(&crate::files::FILES).sessions.get_mut(&spot.session).and_then(|w| w.docs.get_mut(&doc)) {
                 set_code_doc_selection(d, range);
             }
         }
@@ -647,7 +601,10 @@ pub(crate) fn set_view_selection_impl(s: &mut App, spot: &Spot, range: Option<Ra
 
 pub(crate) fn line_preview_impl(s: &App, spot: &Spot, range: Range) -> Option<String> {
     match spot.surface {
-        Surface::Files => code_doc_preview(s.kernel.slots.get(&crate::files::FILES).sessions.get(&spot.session)?.docs.get(&spot.path)?, range),
+        Surface::Files => {
+            let doc = files_doc_path(s, &spot.session, &spot.path);
+            code_doc_preview(s.kernel.slots.get(&crate::files::FILES).sessions.get(&spot.session)?.docs.get(&doc)?, range)
+        }
         Surface::Review | Surface::Narrow => {
             let doc = review_doc_path(s, &spot.session, &spot.path);
             let sr = s.kernel.slots.get(&crate::review::REVIEW).sessions.get(&spot.session)?;
@@ -667,8 +624,9 @@ pub(crate) fn showing_review_impl(s: &App, sid: &str, path: &str) -> Option<Surf
 pub(crate) fn scroll_to_lines_impl(s: &mut App, spot: &Spot, range: Range, tx: &mut Tx) {
     match spot.surface {
         Surface::Files => {
-            if let Some(d) = s.kernel.slots.get_mut(&crate::files::FILES).sessions.get_mut(&spot.session).and_then(|w| w.docs.get_mut(&spot.path)) {
-                scroll_code_doc(d, &spot.session, &spot.path, range, tx);
+            let doc = files_doc_path(s, &spot.session, &spot.path);
+            if let Some(d) = s.kernel.slots.get_mut(&crate::files::FILES).sessions.get_mut(&spot.session).and_then(|w| w.docs.get_mut(&doc)) {
+                scroll_code_doc(d, &spot.session, &doc, range, tx);
             }
         }
         Surface::Review => {
