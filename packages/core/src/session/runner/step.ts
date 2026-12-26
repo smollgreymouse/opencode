@@ -95,15 +95,11 @@ export const make = Effect.gen(function* () {
 
   const attempt = Effect.fn("SessionStep.attempt")(function* (input: Input) {
     // The start snapshot only has to exist before local tools run, which cannot happen before Step.Started,
-    // so it is captured while the provider request is in flight instead of delaying it.
-    const pendingStartSnapshot = yield* Effect.all(
-      {
-        snapshot: snapshots.capture(),
-        roots: locations
-          ? captureSessionRoots(input.sessionID, locations, flags, rootsService)
-          : Effect.succeed(undefined),
-      },
-      { concurrency: "unbounded" },
+    // so it is captured while the provider request is in flight instead of delaying it. Extra roots are a
+    // side capture: it must never delay or gate the snapshot the interrupted-step bookkeeping reads.
+    const pendingStartSnapshot = yield* snapshots.capture().pipe(Effect.forkScoped)
+    const pendingRoots = yield* (
+      locations ? captureSessionRoots(input.sessionID, locations, flags, rootsService) : Effect.succeed(undefined)
     ).pipe(Effect.forkScoped)
     const started = yield* Clock.currentTimeMillis
     let firstOutputAt: number | undefined
@@ -125,6 +121,7 @@ export const make = Effect.gen(function* () {
       credentialID: input.model.credentialID,
       metadataKey,
       pendingSnapshot: Fiber.join(pendingStartSnapshot),
+      pendingRoots: Fiber.join(pendingRoots),
       started,
     })
     let endsTurn = false
@@ -210,6 +207,14 @@ export const make = Effect.gen(function* () {
         const streamDefect =
           Exit.isFailure(stream) && Cause.hasDies(stream.cause) ? Cause.squash(stream.cause) : undefined
         const streamInterrupted = Exit.hasInterrupts(stream)
+        // Cancelled before the start snapshot existed: record nothing, as when the capture preceded the request.
+        if (
+          Exit.isFailure(stream) &&
+          streamInterrupted &&
+          !publisher.hasStarted() &&
+          !pendingStartSnapshot.pollUnsafe()
+        )
+          return yield* Effect.failCause(stream.cause)
         if (publisher.hasStarted()) yield* publisher.streamed()
         if (streamInterrupted) yield* stopTools
         const fibers = toolRuns.map((run) => run.fiber)
@@ -405,17 +410,18 @@ export const make = Effect.gen(function* () {
           // Skip a second full git tree capture only when no local tools ran and no background work was active
           // when the step started; a job finishing mid-step may still write files that revert must record.
           const snapshot =
-            toolRuns.length === 0 && !input.hasBackgroundWork ? startSnapshot.snapshot : yield* snapshots.capture()
+            toolRuns.length === 0 && !input.hasBackgroundWork ? startSnapshot : yield* snapshots.capture()
+          const startRoots = yield* Effect.orElseSucceed(Fiber.join(pendingRoots), () => undefined)
           const roots =
-            startSnapshot.roots && locations
-              ? yield* captureRootEnds(startSnapshot.roots, locations)
+            startRoots && locations
+              ? yield* captureRootEnds(startRoots, locations)
               : undefined
           const files =
-            startSnapshot.snapshot && snapshot
-              ? startSnapshot.snapshot === snapshot
+            startSnapshot && snapshot
+              ? startSnapshot === snapshot
                 ? []
                 : yield* snapshots
-                    .files({ from: startSnapshot.snapshot, to: snapshot })
+                    .files({ from: startSnapshot, to: snapshot })
                     .pipe(Effect.orElseSucceed(() => undefined))
               : undefined
           const usage = record.finish ? SessionUsage.record(record.finish.usage, input.model.cost) : undefined
