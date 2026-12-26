@@ -8,6 +8,10 @@ use crate::generated::flags::{FLAGS, LOCAL_ONLY, OPT_IN_ONLY};
 /// The `OPENCODE_FLAGS` entry that turns on every flag but the opt-in-only ones.
 const WILDCARD: &str = "all";
 
+/// Fork releases ship these enabled by default in every build (`defaultOnKeys` in core's
+/// `flag/resolve.ts`); explicit config or `OPENCODE_FLAGS` still overrides them.
+const DEFAULT_ON: [&str; 2] = ["worktree_roots", "turn_diff_extra_roots"];
+
 /// What decided a flag, highest priority first, as core's `FlagResolve.State` names it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Source {
@@ -62,7 +66,7 @@ pub fn state(
     let configured = setting(key).or((!opt_in && setting("all_flags") == Some(true)).then_some(true));
     match configured {
         Some(value) => (value, Source::Config),
-        None => (!opt_in && local, Source::Default),
+        None => (!opt_in && (local || DEFAULT_ON.contains(&key)), Source::Default),
     }
 }
 
