@@ -28,13 +28,9 @@ type Input = {
   readonly credentialID?: Credential.ID
   readonly metadataKey: string
   /** The start snapshot, awaited before `Step.Started` so its capture can overlap the provider request. */
-  readonly pendingSnapshot?: Effect.Effect<
-    | {
-        readonly snapshot?: Snapshot.ID
-        readonly roots?: Record<string, Snapshot.RootSnapshot[]>
-      }
-    | undefined
-  >
+  readonly pendingSnapshot?: Effect.Effect<Snapshot.ID | undefined>
+  /** The extra-root start capture, a side fiber whose failure or interruption reads as no roots. */
+  readonly pendingRoots?: Effect.Effect<Record<string, Snapshot.RootSnapshot[]> | undefined>
   readonly started: number
   readonly assistantMessageID: SessionMessage.ID
 }
@@ -145,10 +141,9 @@ export const createStreamEventPublisher = (bus: Pick<Bus.Interface, "publish">, 
 
   const startAssistant = Effect.fnUntraced(function* () {
     if (stepStarted) return assistantMessageID
-    // An interrupted capture reads as no snapshot: the abort publish below must never die on the join.
-    const start = input.pendingSnapshot ? yield* Effect.orElseSucceed(input.pendingSnapshot, () => undefined) : undefined
-    const snapshot = start?.snapshot
-    const roots = start?.roots
+    const snapshot = input.pendingSnapshot ? yield* input.pendingSnapshot : undefined
+    // An interrupted or failed roots capture reads as no roots: it must never kill the step publish.
+    const roots = input.pendingRoots ? yield* Effect.orElseSucceed(input.pendingRoots, () => undefined) : undefined
     // Check again after the await, so the check and the mark below never straddle a yield.
     if (stepStarted) return assistantMessageID
     stepStarted = true
