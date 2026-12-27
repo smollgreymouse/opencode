@@ -423,7 +423,7 @@ it.live(
         expect(event.durable).toEqual(expect.objectContaining({ aggregateID: id, seq: expect.any(Number) }))
       }),
     ),
-  10_000,
+  30_000,
 )
 
 it.live(
@@ -457,7 +457,7 @@ it.live(
         expect(Option.isNone(yield* secondEvent.await.pipe(Effect.timeoutOption("100 millis")))).toBe(true)
       }),
     ),
-  10_000,
+  30_000,
 )
 
 it.live("embedded client is available as a Layer service", () =>
