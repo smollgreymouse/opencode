@@ -9,8 +9,10 @@ Parameters:
 - `to?: string` Later user message whose turn ends the range. Defaults to the turn of `from` alone.
 - `context?: string` Unchanged lines around each hunk. Omit for full-file patches.
 
-Returns: `{ data: FileDiff.Info[] }`
+Returns: `{ data: Session.TurnDiff }`
 
 ## Types
 
 - `FileDiff.Info`: `{ file: string; patch: string; additions: number; deletions: number; status: "added" | "deleted" | "modified"; more?: true }`
+- `Session.TurnDiff`: `FileDiff.Info[] | { files: FileDiff.Info[]; roots?: Session.TurnDiffRoot[] }`
+- `Session.TurnDiffRoot`: `{ rootID: string; display: string; directory: string; files: FileDiff.Info[] }`

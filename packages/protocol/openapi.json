@@ -3948,10 +3948,7 @@
                   "type": "object",
                   "properties": {
                     "data": {
-                      "type": "array",
-                      "items": {
-                        "$ref": "#/components/schemas/FileDiff.Info"
-                      }
+                      "$ref": "#/components/schemas/Session.TurnDiff"
                     }
                   },
                   "required": ["data"],
@@ -22094,6 +22091,12 @@
               "side_threads": {
                 "type": "boolean"
               },
+              "worktree_roots": {
+                "type": "boolean"
+              },
+              "turn_diff_extra_roots": {
+                "type": "boolean"
+              },
               "video_generate": {
                 "anyOf": [
                   {
@@ -29898,6 +29901,15 @@
                 "items": {
                   "$ref": "#/components/schemas/RelativePath"
                 }
+              },
+              "roots": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Snapshot.RootSnapshot"
+                  }
+                }
               }
             },
             "additionalProperties": false
@@ -30752,6 +30764,57 @@
           }
         },
         "required": ["type", "message"],
+        "additionalProperties": false
+      },
+      "Session.TurnDiff": {
+        "anyOf": [
+          {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FileDiff.Info"
+            }
+          },
+          {
+            "type": "object",
+            "properties": {
+              "files": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/FileDiff.Info"
+                }
+              },
+              "roots": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/Session.TurnDiffRoot"
+                }
+              }
+            },
+            "required": ["files"],
+            "additionalProperties": false
+          }
+        ]
+      },
+      "Session.TurnDiffRoot": {
+        "type": "object",
+        "properties": {
+          "rootID": {
+            "type": "string"
+          },
+          "display": {
+            "type": "string"
+          },
+          "directory": {
+            "$ref": "#/components/schemas/AbsolutePath"
+          },
+          "files": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FileDiff.Info"
+            }
+          }
+        },
+        "required": ["rootID", "display", "directory", "files"],
         "additionalProperties": false
       },
       "SessionActive": {
@@ -31620,6 +31683,12 @@
           "configuredDirectory": {
             "$ref": "#/components/schemas/AbsolutePath"
           },
+          "configuredDirectories": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AbsolutePath"
+            }
+          },
           "baseDirectory": {
             "$ref": "#/components/schemas/AbsolutePath"
           },
@@ -32253,6 +32322,28 @@
       },
       "Snapshot.ID": {
         "type": "string"
+      },
+      "Snapshot.RootSnapshot": {
+        "type": "object",
+        "properties": {
+          "directory": {
+            "$ref": "#/components/schemas/AbsolutePath"
+          },
+          "start": {
+            "$ref": "#/components/schemas/Snapshot.ID"
+          },
+          "end": {
+            "$ref": "#/components/schemas/Snapshot.ID"
+          },
+          "files": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RelativePath"
+            }
+          }
+        },
+        "required": ["directory"],
+        "additionalProperties": false
       },
       "Space.Change": {
         "type": "object",
@@ -36800,6 +36891,9 @@
               "directory": {
                 "$ref": "#/components/schemas/AbsolutePath"
               },
+              "previousDirectory": {
+                "$ref": "#/components/schemas/AbsolutePath"
+              },
               "rootRevision": {
                 "type": "integer",
                 "minimum": 0,
@@ -37066,6 +37160,15 @@
                 "items": {
                   "$ref": "#/components/schemas/RelativePath"
                 }
+              },
+              "roots": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Snapshot.RootSnapshot"
+                  }
+                }
               }
             },
             "required": ["sessionID", "assistantMessageID", "finish", "cost", "tokens"],
@@ -37149,6 +37252,15 @@
                 "type": "array",
                 "items": {
                   "$ref": "#/components/schemas/RelativePath"
+                }
+              },
+              "roots": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Snapshot.RootSnapshot"
+                  }
                 }
               }
             },
@@ -37266,6 +37378,15 @@
               },
               "snapshot": {
                 "$ref": "#/components/schemas/Snapshot.ID"
+              },
+              "roots": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Snapshot.RootSnapshot"
+                  }
+                }
               },
               "started": {
                 "type": "integer",
