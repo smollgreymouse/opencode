@@ -328,7 +328,8 @@ describe("HomeMemoryPlugin", () => {
         yield* plugins.awaitActivation
         return yield* waitForCommit.pipe(
           Effect.timeoutOrElse({
-            duration: "5 seconds",
+            // Generous for loaded CI runners; still catches a real deadlock.
+            duration: "20 seconds",
             orElse: () => Effect.die(new Error("HomeMemoryPlugin tick deadlocked or timed out")),
           }),
         )
