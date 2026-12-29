@@ -444,6 +444,11 @@ elif [ "${OPENCODE_LINUX_REQUIRE_ZST:-0}" = "1" ]; then
 else
   echo "warning: zstd CLI not found; skipping $stem.tar.zst" >&2
 fi
+# Fork releases use `X.Y.Z-fork.N` for the app/manifest version; package managers need `+fork.N`
+# so replacing an installed upstream `X.Y.Z` is an upgrade (`~` sorts before the base version).
+if [[ $version == *-fork.* ]]; then
+  version=${version/-fork./+fork.}
+fi
 # Tilde sorts prereleases before stable; the run number stays numeric for upgrades.
 # deb and rpm versions can't carry '-': 0.0.0-dev-484 is 0.0.0~dev.484, 0.0.0-pr-12-3 is 0.0.0~pr.12.3.
 pkg_version=${version/-/\~}
