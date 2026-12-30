@@ -169,7 +169,7 @@ pub(crate) const MAIN_PREFERENCES: &[PreferenceRow] = &[
     gen_switch_host("settings-keep-service-running", "keep-service-running-switch", key!("settings.general.row.keepServiceRunning.title"), key!("settings.general.row.keepServiceRunning.description"), |s| s.keep_service_running, |s, on| s.set_keep_service_running(on))
         .keywords("background service server quit exit close stop")
         .omit_search_description(),
-    #[cfg(windows)]
+    #[cfg(not(target_arch = "wasm32"))]
     gen_switch(
         "settings-close-to-tray",
         "close-to-tray-switch",
@@ -178,7 +178,7 @@ pub(crate) const MAIN_PREFERENCES: &[PreferenceRow] = &[
         |s| s.close_to_tray,
         |x, on| x.close_to_tray = on,
     )
-    .keywords("close minimize hide tray background taskbar notification area windows")
+    .keywords("close minimize hide tray background taskbar notification area windows linux macos")
     .omit_search_description(),
     gen_switch("settings-mobile-diff-wrap", "mobile-diff-wrap-switch", key!("plugin.review.settings.wrapLines.title"), key!("plugin.review.settings.wrapLines.description"), |s| s.mobile_diff_wrap, |x, on| x.mobile_diff_wrap = on)
         .keywords("diff wrap lines")
