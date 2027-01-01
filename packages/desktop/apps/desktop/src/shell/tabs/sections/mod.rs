@@ -48,8 +48,7 @@ pub struct SectionsState {
     pub(crate) history: crate::tabs::undo_history::UndoHistory<Doc>,
     /// Group by Project's folded groups (`model::GROUP` ids), saved beside the sections.
     pub folded: Vec<String>,
-    /// Group by Project's groups in the order they were dragged to (`model::GROUP` ids), saved
-    /// beside the folds; a group not in it goes after, by name.
+    /// Group by Project's groups in drag order (`model::GROUP` ids), saved beside the folds; a group not in it goes after, by name.
     pub group_order: Vec<String>,
     /// The tabs open when last looked (`Tab::uid`): one gone leaves its section.
     seen: Vec<String>,
@@ -69,8 +68,7 @@ pub struct Live {
     pub last_auto_scroll_at: Cell<Option<f64>>,
     pub scroll_rect: RuneLive<[f32; 4]>,
     pub scroll_pos: Rc<Cell<ScrollPos>>,
-    /// Untracked key of the focused tab (`uid`) or header (`head:{id}`) so viewport banding
-    /// keeps the keyboard-focused row and its immediate logical neighbors mounted.
+    /// Untracked key of the focused tab (`uid`) or header (`head:{id}`) so viewport banding keeps the focused row and its neighbors mounted.
     pub focused_key: RefCell<Option<String>>,
     /// Whether `sections::list` is currently viewport-banded (so focus changes only bump
     /// `BAND_FOCUS` and trigger neighbor-window rebuilds when banding is active).
@@ -451,8 +449,7 @@ pub(crate) fn grouping(s: &App) -> model::Grouping {
     let pin_rank = |id: &str| u8::from(!pinned.pinned(id));
     let rank = |id: &str| state(s).group_order.iter().position(|o| o == id).unwrap_or(usize::MAX);
     g.groups.sort_by(|a, b| {
-        pin_rank(&a.0)
-            .cmp(&pin_rank(&b.0))
+        pin_rank(&a.0).cmp(&pin_rank(&b.0))
             .then_with(|| rank(&a.0).cmp(&rank(&b.0)))
             .then_with(|| (a.0 == model::GROUP).cmp(&(b.0 == model::GROUP)))
             .then_with(|| rune::text::compare_names(&a.1, &b.1))
