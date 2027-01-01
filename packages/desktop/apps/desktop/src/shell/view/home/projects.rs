@@ -14,7 +14,7 @@ use opencode_i18n::t;
 
 /// Add project with one server listed (`onChooseProject(props.servers[0])`): this computer's
 /// folder dialog for the app's own server, the server's own folders for another.
-fn add_project(s: &mut App, tx: &mut Tx) {
+pub(crate) fn add_project(s: &mut App, tx: &mut Tx) {
     let key = crate::servers::runtime::active(s).clone();
     super::servers::choose_project(s, &key, tx);
     super::picked(s, tx);
