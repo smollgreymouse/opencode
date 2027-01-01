@@ -9,7 +9,9 @@ use rune_update::config::{
     UpdaterConfig as RuneUpdaterConfig,
 };
 const DEFAULT_SERVICE_URL: &str = "https://opencode.ai/update";
-use rune_update::feed::{AnomalyFeed, AnomalyProtocol, Feed, allowed_update_url, is_loopback_http};
+use rune_update::feed::{
+    AnomalyFeed, AnomalyProtocol, Feed, GitHubReleasesFeed, allowed_update_url, is_loopback_http,
+};
 use rune_update::hooks::{ExternalOpen, ProfileLease, UpdateHooks};
 use rune_update::model::BuildChannel;
 use rune_update::trust::{MacTeamPolicy, SignatureMode, TrustPolicy, WindowsPublisherPolicy};
@@ -347,7 +349,19 @@ pub(crate) fn build_updater_config() -> RuneUpdaterConfig {
     cfg
 }
 
+fn github_releases_feed() -> Option<Arc<dyn Feed>> {
+    let repo = option_env!("OPENCODE_RUNE_UPDATE_GITHUB_REPO")?.trim();
+    let (owner, name) = repo.split_once('/')?;
+    if owner.is_empty() || name.is_empty() {
+        return None;
+    }
+    Some(Arc::new(GitHubReleasesFeed::latest_download(owner, name)))
+}
+
 pub(crate) fn build_feed(service: &str, feed_channel: &str) -> Arc<dyn Feed> {
+    if let Some(feed) = github_releases_feed() {
+        return feed;
+    }
     let unified = is_unified_service(service);
     let artifact = if unified { "desktop" } else { "desktop-rune" };
     let protocol = if unified {
