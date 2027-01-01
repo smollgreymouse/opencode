@@ -55,7 +55,7 @@ pub(crate) const PREFERENCES: &[PreferenceRow] = &[
     .section(APP)
     .keywords("background service server quit exit close stop")
     .omit_search_description(),
-    #[cfg(windows)]
+    #[cfg(not(target_arch = "wasm32"))]
     PreferenceRow::switch(
         PreferencePage::General,
         PreferenceKey::new("settings-close-to-tray", "close-to-tray-switch"),
@@ -65,7 +65,7 @@ pub(crate) const PREFERENCES: &[PreferenceRow] = &[
         |x, on| x.close_to_tray = on,
     )
     .section(APP)
-    .keywords("close minimize hide tray background taskbar notification area windows")
+    .keywords("close minimize hide tray background taskbar notification area windows linux macos")
     .omit_search_description(),
 ];
 

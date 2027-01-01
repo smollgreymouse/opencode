@@ -1042,5 +1042,6 @@
   "rune.settings.devices.removing": "Removing…",
   "rune.settings.devices.removeConfirm.body": "This device will be disconnected immediately and will need to be paired again.",
   "rune.settings.devices.removeConfirm.currentBody": "This is the device you are currently using. Removing it will disconnect this session immediately.",
-  "rune.settings.devices.removeConfirm.legacyBody": "This older client will be disconnected immediately and will need to be paired again."
+  "rune.settings.devices.removeConfirm.legacyBody": "This older client will be disconnected immediately and will need to be paired again.",
+  "rune.tray.quit": "Quit and stop server"
 }
