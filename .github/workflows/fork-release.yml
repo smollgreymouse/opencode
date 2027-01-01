@@ -279,6 +279,10 @@ jobs:
         shell: bash
         env:
           ARCH: ${{ matrix.arch }}
+          # Fork-only: resolve engine pins from the dev feed. Upstream's `latest` feed only gains an
+          # engine revision when a stable release ships it, so a pin from unreleased dev (here 82)
+          # resolves nowhere there and `--resolve-linux-pins` fails closed.
+          OPENCODE_CHANNEL: dev
         run: |
           set -Eeuo pipefail
           pins=$(RESOLVE_BROWSER=true RESOLVE_CEF=true RESOLVE_OFFICE=true bash ../../.github/release/engine-feed.sh --resolve-linux-pins "$ARCH")
