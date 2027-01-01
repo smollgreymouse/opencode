@@ -158,6 +158,23 @@ pub(crate) fn list_header(s: &App, p: &Pal) -> El {
     } else {
         opencode_i18n::t!("navigation.view.sessions")
     };
+    // The `Projects` landmark pairs its add-project action with the List options button
+    // (`home/projects.rs` header); `Sessions` has nothing to add.
+    let add = by_project.then(|| {
+        el()
+            .key("nav-add-project")
+            .role("button")
+            .label_static(opencode_i18n::t!("home.project.add"))
+            .help(opencode_i18n::t!("home.project.add"))
+            .size(24.0, 24.0)
+            .radius(4.0)
+            .center()
+            .focus_inset(p)
+            .hover(p.hover)
+            .press(p.pressed)
+            .on_press(|s: &mut App, tx: &mut Tx| crate::view::home::projects::add_project(s, tx))
+            .child(icon(&ic::FOLDER_ADD_LEFT, 15.0).color(p.icon_muted))
+    });
     row()
         .key("list-header")
         .w_full()
@@ -168,6 +185,7 @@ pub(crate) fn list_header(s: &App, p: &Pal) -> El {
         .center_y()
         .child(label(title.to_owned(), heading_ink(p), false))
         .child(el().grow(1.0))
+        .children(add)
         .child(crate::shell::navigation::customize::button(s, p))
 }
 
