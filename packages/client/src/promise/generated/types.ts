@@ -3262,13 +3262,10 @@ export type ConfigEntry =
           mcp_apps?: boolean
           sidebar_multi_select?: boolean
           side_threads?: boolean
-<<<<<<< HEAD
           remote_gui_plugins?: boolean
-          full_codemode?: boolean | { [x: string]: boolean }
-=======
           worktree_roots?: boolean
           turn_diff_extra_roots?: boolean
->>>>>>> 0465aee762 (fix(desktop): dedupe project roots and include all roots in last turn)
+          full_codemode?: boolean | { [x: string]: boolean }
           video_generate?:
             | boolean
             | { model?: ConfigModelShort | { providerID: string; model: string; variant?: string }; duration?: number }

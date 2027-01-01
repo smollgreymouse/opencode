@@ -739,12 +739,10 @@ impl Server {
     /// excluding `root`, decoded in one zero-DOM pass from `GET /api/worktree?projectID=…`.
     pub async fn worktrees(&self, project: &str, root: &str) -> Result<(Vec<String>, Vec<String>), WireError> {
         let path = format!("/api/worktree?projectID={}", encode_component(project));
-        self.get_json_with(&path, |bytes| crate::project::parse_worktrees_pair_bytes(bytes, root))
-            .await
+        self.get_json_with(&path, |bytes| crate::project::parse_worktrees_pair_bytes(bytes, root)).await
     }
 
-    /// Every direct subagent session of `session`, newest first, in pages of 200 (Desktop's
-    /// `listChildren`).
+    /// Every direct subagent session of `session`, newest first, in pages of 200 (`listChildren`).
     pub async fn children(&self, session: &str) -> Result<Vec<model::SessionInfo>, WireError> {
         self.fetch_children(session).await
     }

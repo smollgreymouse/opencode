@@ -1513,6 +1513,8 @@ declare module "opencode:plugin" {
       sidebar_multi_select?: boolean
       side_threads?: boolean
       remote_gui_plugins?: boolean
+      worktree_roots?: boolean
+      turn_diff_extra_roots?: boolean
       full_codemode?: boolean | Record<string, boolean>
       video_generate?: boolean | {
         model?: ConfigModelShort | {
@@ -3810,6 +3812,7 @@ declare module "opencode:plugin" {
       start?: SnapshotID
       end?: SnapshotID
       files?: RelativePath[]
+      roots?: Record<string, SnapshotRootSnapshot[]>
     }
     finish?: "stop" | "length" | "tool-calls" | "content-filter" | "error" | "unknown"
     rawFinish?: string
@@ -4142,6 +4145,7 @@ declare module "opencode:plugin" {
     kind: "main" | "reference"
     aliases: string[]
     configuredDirectory: AbsolutePath
+    configuredDirectories?: AbsolutePath[]
     baseDirectory: AbsolutePath
     directory: AbsolutePath
     projectID: ProjectID
@@ -4165,6 +4169,7 @@ declare module "opencode:plugin" {
     sessionID: SessionID
     rootID: string
     directory: AbsolutePath
+    previousDirectory?: AbsolutePath
     rootRevision: number
   }>
 
@@ -4263,6 +4268,7 @@ declare module "opencode:plugin" {
     tokens: TokenUsageInfo
     snapshot?: SnapshotID
     files?: RelativePath[]
+    roots?: Record<string, SnapshotRootSnapshot[]>
   }>
 
   export type SessionStepFailed = _Event2<"session.step.failed", {
@@ -4276,6 +4282,7 @@ declare module "opencode:plugin" {
     tokens?: TokenUsageInfo
     snapshot?: SnapshotID
     files?: RelativePath[]
+    roots?: Record<string, SnapshotRootSnapshot[]>
   }>
 
   export type SessionStepFirstToken = _Event2<"session.step.first-token", {
@@ -4290,6 +4297,7 @@ declare module "opencode:plugin" {
     model: ModelRef
     credentialID?: CredentialID
     snapshot?: SnapshotID
+    roots?: Record<string, SnapshotRootSnapshot[]>
     started: number
   }>
 
@@ -4406,6 +4414,18 @@ declare module "opencode:plugin" {
     messages: SessionMessageInfo[]
   }
 
+  export type SessionTurnDiff = FileDiffInfo[] | {
+    files: FileDiffInfo[]
+    roots?: SessionTurnDiffRoot[]
+  }
+
+  export type SessionTurnDiffRoot = {
+    rootID: string
+    display: string
+    directory: AbsolutePath
+    files: FileDiffInfo[]
+  }
+
   export type SessionUnarchived = _Event2<"session.unarchived", {
     sessionID: SessionID
   }>
@@ -4481,6 +4501,13 @@ declare module "opencode:plugin" {
   export type SkillUpdated = _Event1<"skill.updated", unknown>
 
   export type SnapshotID = string
+
+  export type SnapshotRootSnapshot = {
+    directory: AbsolutePath
+    start?: SnapshotID
+    end?: SnapshotID
+    files?: RelativePath[]
+  }
 
   export type SpaceChange = {
     space: SpaceName
@@ -6086,7 +6113,7 @@ declare module "opencode:plugin" {
         from?: string
         to?: string
         context?: number
-      }) => Promise<FileDiffInfo[]>
+      }) => Promise<SessionTurnDiff>
       environment: (input: {
         sessionID: string
         variables: Record<string, string>
