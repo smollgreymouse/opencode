@@ -48,11 +48,12 @@ const settleAssistant = (draft: DraftAssistant, completed: DateTime.Utc, error?:
 }
 
 const projectTerminalSnapshot = (draft: DraftAssistant, event: SessionEvent.Step.Ended | SessionEvent.Step.Failed) => {
-  if (event.data.snapshot || event.data.files)
+  if (event.data.snapshot || event.data.files || event.data.roots)
     draft.snapshot = {
       ...draft.snapshot,
       end: event.data.snapshot,
       files: event.data.files ? Array.from(event.data.files) : undefined,
+      roots: event.data.roots ? castDraft(event.data.roots) : draft.snapshot?.roots,
     }
 }
 
@@ -235,7 +236,12 @@ export function update(adapter: Adapter, event: SessionEvent.DurableEvent): Effe
               draft.time.firstToken = undefined
               draft.time.streamed = undefined
               draft.time.completed = undefined
-              if (event.data.snapshot) draft.snapshot = { ...draft.snapshot, start: event.data.snapshot }
+              if (event.data.snapshot || event.data.roots)
+                draft.snapshot = {
+                  ...draft.snapshot,
+                  ...(event.data.snapshot ? { start: event.data.snapshot } : {}),
+                  ...(event.data.roots ? { roots: castDraft(event.data.roots) } : {}),
+                }
             }),
           )
           return
@@ -263,7 +269,13 @@ export function update(adapter: Adapter, event: SessionEvent.DurableEvent): Effe
             metadata: event.metadata,
             time: { created: DateTime.makeUnsafe(event.data.started) },
             content: [],
-            snapshot: event.data.snapshot ? { start: event.data.snapshot } : undefined,
+            snapshot:
+              event.data.snapshot || event.data.roots
+                ? {
+                    ...(event.data.snapshot ? { start: event.data.snapshot } : {}),
+                    ...(event.data.roots ? { roots: castDraft(event.data.roots) } : {}),
+                  }
+                : undefined,
           }),
         )
       })
@@ -484,6 +496,7 @@ export function update(adapter: Adapter, event: SessionEvent.DurableEvent): Effe
         yield* adapter.appendMessage(failed)
       })
     case "session.created":
+    case "session.root_selection.updated":
     case "session.viewed":
     case "session.archived":
     case "session.unarchived":

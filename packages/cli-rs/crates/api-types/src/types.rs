@@ -811,6 +811,8 @@ pub struct SessionInfo {
     pub title: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub subpath: Option<RelativePath>,
+    #[serde(rename = "rootRevision", default, skip_serializing_if = "Option::is_none")]
+    pub root_revision: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub metadata: Option<SessionMetadata>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1636,6 +1638,17 @@ impl SessionMessageAssistantContentItem {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct SnapshotRootSnapshot {
+    pub directory: AbsolutePath,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start: Option<SnapshotID>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub end: Option<SnapshotID>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub files: Option<Vec<RelativePath>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct SessionMessageAssistantSnapshot {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub start: Option<SnapshotID>,
@@ -1643,6 +1656,8 @@ pub struct SessionMessageAssistantSnapshot {
     pub end: Option<SnapshotID>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub files: Option<Vec<RelativePath>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub roots: Option<IndexMap<String, Vec<SnapshotRootSnapshot>>>,
 }
 
 literal_enum! {
@@ -2204,8 +2219,52 @@ pub struct SessionDiffInput {
     pub context: Option<i64>,
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct SessionTurnDiffRoot {
+    #[serde(rename = "rootID")]
+    pub root_id: String,
+    pub display: String,
+    pub directory: AbsolutePath,
+    pub files: Vec<FileDiffInfo>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct SessionTurnDiffObject {
+    pub files: Vec<FileDiffInfo>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub roots: Option<Vec<SessionTurnDiffRoot>>,
+}
+
+/// `Session.TurnDiff`
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum SessionTurnDiff {
+    Array(Vec<FileDiffInfo>),
+    Object(SessionTurnDiffObject),
+    /// A shape this client does not know, kept as it arrived.
+    Unknown(serde_json::Value),
+}
+
+impl<'de> Deserialize<'de> for SessionTurnDiff {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        crate::de::union(deserializer, Self::from_raw)
+    }
+}
+
+impl SessionTurnDiff {
+    fn from_raw(raw: &crate::de::Raw) -> Result<Self, serde_json::Error> {
+        if let Ok(member) = raw.decode() {
+            return Ok(Self::Array(member));
+        }
+        if let Ok(member) = raw.decode() {
+            return Ok(Self::Object(member));
+        }
+        raw.unknown().map(Self::Unknown)
+    }
+}
+
 /// Output of `Client::session_diff`.
-pub type SessionDiffOutput = Vec<FileDiffInfo>;
+pub type SessionDiffOutput = SessionTurnDiff;
 
 /// Input of `Client::session_inbox_list`.
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -3747,6 +3806,8 @@ pub struct SessionMovedData {
     pub project_id: ProjectID,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub subpath: Option<RelativePath>,
+    #[serde(rename = "rootRevision", default, skip_serializing_if = "Option::is_none")]
+    pub root_revision: Option<i64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
@@ -3761,6 +3822,33 @@ pub struct SessionMoved {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub location: Option<LocationRef>,
     pub data: SessionMovedData,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct SessionRootSelectionUpdatedData {
+    #[serde(rename = "sessionID")]
+    pub session_id: SessionID,
+    #[serde(rename = "rootID")]
+    pub root_id: String,
+    pub directory: AbsolutePath,
+    #[serde(rename = "previousDirectory", default, skip_serializing_if = "Option::is_none")]
+    pub previous_directory: Option<AbsolutePath>,
+    #[serde(rename = "rootRevision")]
+    pub root_revision: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct SessionRootSelectionUpdated {
+    pub id: EventID,
+    #[serde(serialize_with = "crate::ser::number")]
+    pub created: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub metadata: Option<IndexMap<String, serde_json::Value>>,
+    pub r#type: tag::SessionRootSelectionUpdated,
+    pub durable: SessionCreatedDurable,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub location: Option<LocationRef>,
+    pub data: SessionRootSelectionUpdatedData,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
@@ -4347,6 +4435,8 @@ pub struct SessionStepStartedData {
     pub credential_id: Option<CredentialID>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub snapshot: Option<SnapshotID>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub roots: Option<IndexMap<String, Vec<SnapshotRootSnapshot>>>,
     pub started: i64,
 }
 
@@ -4418,6 +4508,8 @@ pub struct SessionStepEndedData {
     pub snapshot: Option<SnapshotID>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub files: Option<Vec<RelativePath>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub roots: Option<IndexMap<String, Vec<SnapshotRootSnapshot>>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -4455,6 +4547,8 @@ pub struct SessionStepFailedData {
     pub snapshot: Option<SnapshotID>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub files: Option<Vec<RelativePath>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub roots: Option<IndexMap<String, Vec<SnapshotRootSnapshot>>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
@@ -5004,6 +5098,7 @@ pub enum SessionEventDurable {
     SessionAgentSelected(SessionAgentSelected),
     SessionModelSelected(SessionModelSelected),
     SessionMoved(SessionMoved),
+    SessionRootSelectionUpdated(SessionRootSelectionUpdated),
     SessionRenamed(SessionRenamed),
     SessionMetadataUpdated(SessionMetadataUpdated),
     SessionPermissions(SessionPermissions),
@@ -5066,6 +5161,7 @@ impl SessionEventDurable {
             Some("session.agent.selected") => raw.variant().map(Self::SessionAgentSelected),
             Some("session.model.selected") => raw.variant().map(Self::SessionModelSelected),
             Some("session.moved") => raw.variant().map(Self::SessionMoved),
+            Some("session.root_selection.updated") => raw.variant().map(Self::SessionRootSelectionUpdated),
             Some("session.renamed") => raw.variant().map(Self::SessionRenamed),
             Some("session.metadata.updated") => raw.variant().map(Self::SessionMetadataUpdated),
             Some("session.permissions") => raw.variant().map(Self::SessionPermissions),
@@ -5124,6 +5220,7 @@ impl SessionEventDurable {
             Self::SessionAgentSelected(value) => value.r#type.as_str(),
             Self::SessionModelSelected(value) => value.r#type.as_str(),
             Self::SessionMoved(value) => value.r#type.as_str(),
+            Self::SessionRootSelectionUpdated(value) => value.r#type.as_str(),
             Self::SessionRenamed(value) => value.r#type.as_str(),
             Self::SessionMetadataUpdated(value) => value.r#type.as_str(),
             Self::SessionPermissions(value) => value.r#type.as_str(),
@@ -5180,6 +5277,7 @@ impl SessionEventDurable {
             Self::SessionAgentSelected(value) => value.id.as_str(),
             Self::SessionModelSelected(value) => value.id.as_str(),
             Self::SessionMoved(value) => value.id.as_str(),
+            Self::SessionRootSelectionUpdated(value) => value.id.as_str(),
             Self::SessionRenamed(value) => value.id.as_str(),
             Self::SessionMetadataUpdated(value) => value.id.as_str(),
             Self::SessionPermissions(value) => value.id.as_str(),
@@ -5236,6 +5334,7 @@ impl SessionEventDurable {
             Self::SessionAgentSelected(value) => value.created,
             Self::SessionModelSelected(value) => value.created,
             Self::SessionMoved(value) => value.created,
+            Self::SessionRootSelectionUpdated(value) => value.created,
             Self::SessionRenamed(value) => value.created,
             Self::SessionMetadataUpdated(value) => value.created,
             Self::SessionPermissions(value) => value.created,
@@ -5292,6 +5391,7 @@ impl SessionEventDurable {
             Self::SessionAgentSelected(value) => value.metadata.as_ref(),
             Self::SessionModelSelected(value) => value.metadata.as_ref(),
             Self::SessionMoved(value) => value.metadata.as_ref(),
+            Self::SessionRootSelectionUpdated(value) => value.metadata.as_ref(),
             Self::SessionRenamed(value) => value.metadata.as_ref(),
             Self::SessionMetadataUpdated(value) => value.metadata.as_ref(),
             Self::SessionPermissions(value) => value.metadata.as_ref(),
@@ -5348,6 +5448,7 @@ impl SessionEventDurable {
             Self::SessionAgentSelected(value) => value.durable.aggregate_id.as_str(),
             Self::SessionModelSelected(value) => value.durable.aggregate_id.as_str(),
             Self::SessionMoved(value) => value.durable.aggregate_id.as_str(),
+            Self::SessionRootSelectionUpdated(value) => value.durable.aggregate_id.as_str(),
             Self::SessionRenamed(value) => value.durable.aggregate_id.as_str(),
             Self::SessionMetadataUpdated(value) => value.durable.aggregate_id.as_str(),
             Self::SessionPermissions(value) => value.durable.aggregate_id.as_str(),
@@ -5406,6 +5507,7 @@ impl SessionEventDurable {
             Self::SessionAgentSelected(value) => value.durable.seq,
             Self::SessionModelSelected(value) => value.durable.seq,
             Self::SessionMoved(value) => value.durable.seq,
+            Self::SessionRootSelectionUpdated(value) => value.durable.seq,
             Self::SessionRenamed(value) => value.durable.seq,
             Self::SessionMetadataUpdated(value) => value.durable.seq,
             Self::SessionPermissions(value) => value.durable.seq,
@@ -5464,6 +5566,7 @@ impl SessionEventDurable {
             Self::SessionAgentSelected(value) => value.durable.version,
             Self::SessionModelSelected(value) => value.durable.version,
             Self::SessionMoved(value) => value.durable.version,
+            Self::SessionRootSelectionUpdated(value) => value.durable.version,
             Self::SessionRenamed(value) => value.durable.version,
             Self::SessionMetadataUpdated(value) => value.durable.version,
             Self::SessionPermissions(value) => value.durable.version,
@@ -5522,6 +5625,7 @@ impl SessionEventDurable {
             Self::SessionAgentSelected(value) => value.location.as_ref(),
             Self::SessionModelSelected(value) => value.location.as_ref(),
             Self::SessionMoved(value) => value.location.as_ref(),
+            Self::SessionRootSelectionUpdated(value) => value.location.as_ref(),
             Self::SessionRenamed(value) => value.location.as_ref(),
             Self::SessionMetadataUpdated(value) => value.location.as_ref(),
             Self::SessionPermissions(value) => value.location.as_ref(),
@@ -5578,6 +5682,7 @@ impl SessionEventDurable {
             Self::SessionAgentSelected(value) => value.data.session_id.as_str(),
             Self::SessionModelSelected(value) => value.data.session_id.as_str(),
             Self::SessionMoved(value) => value.data.session_id.as_str(),
+            Self::SessionRootSelectionUpdated(value) => value.data.session_id.as_str(),
             Self::SessionRenamed(value) => value.data.session_id.as_str(),
             Self::SessionMetadataUpdated(value) => value.data.session_id.as_str(),
             Self::SessionPermissions(value) => value.data.session_id.as_str(),
@@ -5662,6 +5767,7 @@ impl SessionLogItem {
             | Some("session.agent.selected")
             | Some("session.model.selected")
             | Some("session.moved")
+            | Some("session.root_selection.updated")
             | Some("session.renamed")
             | Some("session.metadata.updated")
             | Some("session.permissions")
@@ -5726,6 +5832,78 @@ impl SessionLogItem {
 
 /// Output of `Client::experimental_session_log`.
 pub type ExperimentalSessionLogOutput = SessionLogItem;
+
+/// Input of `Client::experimental_session_root_list`.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct ExperimentalSessionRootListInput {
+    pub session_id: SessionID,
+}
+
+string_type!(SessionRootRootID, "`SessionRoot.RootID`");
+
+string_type!(SessionRootRootKey, "`SessionRoot.RootKey`");
+
+literal_enum! {
+SessionRootInfoKind {
+    Main => "main",
+    Reference => "reference",
+}
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SessionRootHistoryEntry {
+    pub directory: AbsolutePath,
+    pub selected: bool,
+    #[serde(rename = "lastSeen")]
+    pub last_seen: SessionMessageShellExit,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SessionRootInfo {
+    #[serde(rename = "rootID")]
+    pub root_id: SessionRootRootID,
+    #[serde(rename = "rootKey")]
+    pub root_key: SessionRootRootKey,
+    pub kind: SessionRootInfoKind,
+    pub aliases: Vec<String>,
+    #[serde(rename = "configuredDirectory")]
+    pub configured_directory: AbsolutePath,
+    #[serde(rename = "configuredDirectories", default, skip_serializing_if = "Option::is_none")]
+    pub configured_directories: Option<Vec<AbsolutePath>>,
+    #[serde(rename = "baseDirectory")]
+    pub base_directory: AbsolutePath,
+    pub directory: AbsolutePath,
+    #[serde(rename = "projectID")]
+    pub project_id: ProjectID,
+    pub display: String,
+    #[serde(rename = "baseName")]
+    pub base_name: String,
+    #[serde(rename = "worktreeName", default, skip_serializing_if = "Option::is_none")]
+    pub worktree_name: Option<String>,
+    #[serde(rename = "isGit")]
+    pub is_git: bool,
+    pub history: Vec<SessionRootHistoryEntry>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct SessionRootList {
+    pub revision: i64,
+    pub roots: Vec<SessionRootInfo>,
+}
+
+/// Output of `Client::experimental_session_root_list`.
+pub type ExperimentalSessionRootListOutput = SessionRootList;
+
+/// Input of `Client::experimental_session_root_switch`.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct ExperimentalSessionRootSwitchInput {
+    pub session_id: SessionID,
+    pub root_id: SessionRootRootID,
+    pub directory: AbsolutePath,
+}
+
+/// Output of `Client::experimental_session_root_switch`.
+pub type ExperimentalSessionRootSwitchOutput = SessionRootList;
 
 literal_enum! {
 MessageListInputOrder {
@@ -10340,6 +10518,7 @@ pub enum V2Event {
     SessionAgentSelected(SessionAgentSelected),
     SessionModelSelected(SessionModelSelected),
     SessionMoved(SessionMoved),
+    SessionRootSelectionUpdated(SessionRootSelectionUpdated),
     SessionRenamed(SessionRenamed),
     SessionMetadataUpdated(SessionMetadataUpdated),
     SessionPermissions(SessionPermissions),
@@ -10462,6 +10641,7 @@ impl V2Event {
             Some("session.agent.selected") => raw.variant().map(Self::SessionAgentSelected),
             Some("session.model.selected") => raw.variant().map(Self::SessionModelSelected),
             Some("session.moved") => raw.variant().map(Self::SessionMoved),
+            Some("session.root_selection.updated") => raw.variant().map(Self::SessionRootSelectionUpdated),
             Some("session.renamed") => raw.variant().map(Self::SessionRenamed),
             Some("session.metadata.updated") => raw.variant().map(Self::SessionMetadataUpdated),
             Some("session.permissions") => raw.variant().map(Self::SessionPermissions),
@@ -10580,6 +10760,7 @@ impl V2Event {
             Self::SessionAgentSelected(value) => value.r#type.as_str(),
             Self::SessionModelSelected(value) => value.r#type.as_str(),
             Self::SessionMoved(value) => value.r#type.as_str(),
+            Self::SessionRootSelectionUpdated(value) => value.r#type.as_str(),
             Self::SessionRenamed(value) => value.r#type.as_str(),
             Self::SessionMetadataUpdated(value) => value.r#type.as_str(),
             Self::SessionPermissions(value) => value.r#type.as_str(),
@@ -10696,6 +10877,7 @@ impl V2Event {
             Self::SessionAgentSelected(value) => value.id.as_str(),
             Self::SessionModelSelected(value) => value.id.as_str(),
             Self::SessionMoved(value) => value.id.as_str(),
+            Self::SessionRootSelectionUpdated(value) => value.id.as_str(),
             Self::SessionRenamed(value) => value.id.as_str(),
             Self::SessionMetadataUpdated(value) => value.id.as_str(),
             Self::SessionPermissions(value) => value.id.as_str(),
@@ -10812,6 +10994,7 @@ impl V2Event {
             Self::SessionAgentSelected(value) => Some(value.created),
             Self::SessionModelSelected(value) => Some(value.created),
             Self::SessionMoved(value) => Some(value.created),
+            Self::SessionRootSelectionUpdated(value) => Some(value.created),
             Self::SessionRenamed(value) => Some(value.created),
             Self::SessionMetadataUpdated(value) => Some(value.created),
             Self::SessionPermissions(value) => Some(value.created),
@@ -10927,6 +11110,7 @@ impl V2Event {
             Self::SessionAgentSelected(value) => value.metadata.as_ref(),
             Self::SessionModelSelected(value) => value.metadata.as_ref(),
             Self::SessionMoved(value) => value.metadata.as_ref(),
+            Self::SessionRootSelectionUpdated(value) => value.metadata.as_ref(),
             Self::SessionRenamed(value) => value.metadata.as_ref(),
             Self::SessionMetadataUpdated(value) => value.metadata.as_ref(),
             Self::SessionPermissions(value) => value.metadata.as_ref(),
@@ -11035,6 +11219,7 @@ impl V2Event {
             Self::SessionAgentSelected(value) => Some(value.durable.aggregate_id.as_str()),
             Self::SessionModelSelected(value) => Some(value.durable.aggregate_id.as_str()),
             Self::SessionMoved(value) => Some(value.durable.aggregate_id.as_str()),
+            Self::SessionRootSelectionUpdated(value) => Some(value.durable.aggregate_id.as_str()),
             Self::SessionRenamed(value) => Some(value.durable.aggregate_id.as_str()),
             Self::SessionMetadataUpdated(value) => Some(value.durable.aggregate_id.as_str()),
             Self::SessionPermissions(value) => Some(value.durable.aggregate_id.as_str()),
@@ -11151,6 +11336,7 @@ impl V2Event {
             Self::SessionAgentSelected(value) => Some(value.durable.seq),
             Self::SessionModelSelected(value) => Some(value.durable.seq),
             Self::SessionMoved(value) => Some(value.durable.seq),
+            Self::SessionRootSelectionUpdated(value) => Some(value.durable.seq),
             Self::SessionRenamed(value) => Some(value.durable.seq),
             Self::SessionMetadataUpdated(value) => Some(value.durable.seq),
             Self::SessionPermissions(value) => Some(value.durable.seq),
@@ -11267,6 +11453,7 @@ impl V2Event {
             Self::SessionAgentSelected(value) => Some(value.durable.version),
             Self::SessionModelSelected(value) => Some(value.durable.version),
             Self::SessionMoved(value) => Some(value.durable.version),
+            Self::SessionRootSelectionUpdated(value) => Some(value.durable.version),
             Self::SessionRenamed(value) => Some(value.durable.version),
             Self::SessionMetadataUpdated(value) => Some(value.durable.version),
             Self::SessionPermissions(value) => Some(value.durable.version),
@@ -11393,6 +11580,7 @@ pub enum EventKind {
     SessionAgentSelected,
     SessionModelSelected,
     SessionMoved,
+    SessionRootSelectionUpdated,
     SessionRenamed,
     SessionMetadataUpdated,
     SessionPermissions,
@@ -11495,7 +11683,7 @@ pub enum EventKind {
 
 impl EventKind {
     /// How many kinds there are, `Unknown` included.
-    pub const COUNT: usize = 110;
+    pub const COUNT: usize = 111;
 
     /// The kind an event whose `type` is `tag` decodes to.
     pub fn from_tag(tag: &str) -> Self {
@@ -11512,6 +11700,7 @@ impl EventKind {
             "session.agent.selected" => Self::SessionAgentSelected,
             "session.model.selected" => Self::SessionModelSelected,
             "session.moved" => Self::SessionMoved,
+            "session.root_selection.updated" => Self::SessionRootSelectionUpdated,
             "session.renamed" => Self::SessionRenamed,
             "session.metadata.updated" => Self::SessionMetadataUpdated,
             "session.permissions" => Self::SessionPermissions,
@@ -11635,6 +11824,7 @@ impl V2Event {
             Self::SessionAgentSelected(_) => EventKind::SessionAgentSelected,
             Self::SessionModelSelected(_) => EventKind::SessionModelSelected,
             Self::SessionMoved(_) => EventKind::SessionMoved,
+            Self::SessionRootSelectionUpdated(_) => EventKind::SessionRootSelectionUpdated,
             Self::SessionRenamed(_) => EventKind::SessionRenamed,
             Self::SessionMetadataUpdated(_) => EventKind::SessionMetadataUpdated,
             Self::SessionPermissions(_) => EventKind::SessionPermissions,
@@ -15216,6 +15406,10 @@ pub struct ConfigEntryDocumentInfoExperimental {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub remote_gui_plugins: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worktree_roots: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turn_diff_extra_roots: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub full_codemode: Option<ConfigEntryDocumentInfoExperimentalFullCodemode>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub video_generate: Option<ConfigEntryDocumentInfoExperimentalVideoGenerate>,
@@ -16249,26 +16443,26 @@ pub mod tag {
         SessionReasoningStarted = "session.reasoning.started", SessionRenamed = "session.renamed",
         SessionRetryScheduled = "session.retry.scheduled", SessionRevertCleared = "session.revert.cleared",
         SessionRevertCommitted = "session.revert.committed", SessionRevertStaged = "session.revert.staged",
-        SessionShellEnded = "session.shell.ended", SessionShellStarted = "session.shell.started",
-        SessionSkillActivated = "session.skill.activated", SessionStatus = "session.status",
-        SessionStepEnded = "session.step.ended", SessionStepFailed = "session.step.failed",
-        SessionStepFirstToken = "session.step.first-token", SessionStepStarted = "session.step.started",
-        SessionStepStreamed = "session.step.streamed", SessionSynthetic = "session.synthetic",
-        SessionTextDelta = "session.text.delta", SessionTextEnded = "session.text.ended",
-        SessionTextStarted = "session.text.started", SessionToolCalled = "session.tool.called",
-        SessionToolDurable = "session.tool.durable", SessionToolFailed = "session.tool.failed",
-        SessionToolInputDelta = "session.tool.input.delta", SessionToolInputEnded = "session.tool.input.ended",
-        SessionToolInputStarted = "session.tool.input.started", SessionToolProgress = "session.tool.progress",
-        SessionToolSuccess = "session.tool.success", SessionUnarchived = "session.unarchived",
-        SessionUsageRecorded = "session.usage.recorded", SessionUsageUpdated = "session.usage.updated",
-        SessionViewed = "session.viewed", Shell = "shell", ShellCreated = "shell.created",
-        ShellDeleted = "shell.deleted", ShellExited = "shell.exited", Skill = "skill", SkillUpdated = "skill.updated",
-        Snapshot = "snapshot", Streaming = "streaming", String = "string", Subagent = "subagent", Summary = "summary",
-        Synthetic = "synthetic", System = "system", Text = "text", Through = "through", Tool = "tool",
-        TuiCommandExecute = "tui.command.execute", TuiPromptAppend = "tui.prompt.append",
-        TuiSessionSelect = "tui.session.select", TuiToastShow = "tui.toast.show", Unpaired = "unpaired", Uri = "uri",
-        User = "user", VcsBranchUpdated = "vcs.branch.updated", Video = "video", Webrtc = "webrtc",
-        WebsearchUpdated = "websearch.updated", Websocket = "websocket", WorktreeResolved = "worktree.resolved",
-        WorktreeUpdated = "worktree.updated",
+        SessionRootSelectionUpdated = "session.root_selection.updated", SessionShellEnded = "session.shell.ended",
+        SessionShellStarted = "session.shell.started", SessionSkillActivated = "session.skill.activated",
+        SessionStatus = "session.status", SessionStepEnded = "session.step.ended",
+        SessionStepFailed = "session.step.failed", SessionStepFirstToken = "session.step.first-token",
+        SessionStepStarted = "session.step.started", SessionStepStreamed = "session.step.streamed",
+        SessionSynthetic = "session.synthetic", SessionTextDelta = "session.text.delta",
+        SessionTextEnded = "session.text.ended", SessionTextStarted = "session.text.started",
+        SessionToolCalled = "session.tool.called", SessionToolDurable = "session.tool.durable",
+        SessionToolFailed = "session.tool.failed", SessionToolInputDelta = "session.tool.input.delta",
+        SessionToolInputEnded = "session.tool.input.ended", SessionToolInputStarted = "session.tool.input.started",
+        SessionToolProgress = "session.tool.progress", SessionToolSuccess = "session.tool.success",
+        SessionUnarchived = "session.unarchived", SessionUsageRecorded = "session.usage.recorded",
+        SessionUsageUpdated = "session.usage.updated", SessionViewed = "session.viewed", Shell = "shell",
+        ShellCreated = "shell.created", ShellDeleted = "shell.deleted", ShellExited = "shell.exited", Skill = "skill",
+        SkillUpdated = "skill.updated", Snapshot = "snapshot", Streaming = "streaming", String = "string",
+        Subagent = "subagent", Summary = "summary", Synthetic = "synthetic", System = "system", Text = "text",
+        Through = "through", Tool = "tool", TuiCommandExecute = "tui.command.execute",
+        TuiPromptAppend = "tui.prompt.append", TuiSessionSelect = "tui.session.select", TuiToastShow = "tui.toast.show",
+        Unpaired = "unpaired", Uri = "uri", User = "user", VcsBranchUpdated = "vcs.branch.updated", Video = "video",
+        Webrtc = "webrtc", WebsearchUpdated = "websearch.updated", Websocket = "websocket",
+        WorktreeResolved = "worktree.resolved", WorktreeUpdated = "worktree.updated",
     }
 }

@@ -23,11 +23,15 @@ pub const FLAGS: &[&str] = &[
     "sidebar_multi_select",
     "side_threads",
     "remote_gui_plugins",
+    "worktree_roots",
+    "turn_diff_extra_roots",
 ];
 
 /// Flags that default to on in every build, including releases.
 pub const DEFAULT_ON: &[&str] = &[
     "full_codemode",
+    "worktree_roots",
+    "turn_diff_extra_roots",
 ];
 
 /// Flags only their own name turns on: `all`, `all_flags` and the build default leave them off.

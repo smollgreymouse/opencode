@@ -2,6 +2,7 @@ import { $ } from "bun"
 import { expect } from "bun:test"
 import fs from "fs/promises"
 import path from "path"
+import { App } from "@opencode/core/app"
 import { Database } from "@opencode/core/database/database"
 import { Environment } from "@opencode/core/environment/index"
 import { Location } from "@opencode/core/location"
@@ -172,6 +173,8 @@ const worktreeIt = testEffect(
           ),
         ),
     }),
+    undefined,
+    [App.node.replace(App.configured({ channel: "dev" }))],
   ),
 )
 
@@ -290,7 +293,7 @@ worktreeIt.live("creates, lists, and removes worktrees for the plugin's project"
   }),
 )
 
-it.effect("adapts the worktree session_move hint to execute, direct tools, or neither", () =>
+worktreeIt.effect("adapts the worktree session_move hint to execute, direct tools, or neither", () =>
   Effect.gen(function* () {
     const plugins = yield* Plugin.Service
     const hooks = yield* PluginHooks.Service
@@ -310,10 +313,10 @@ it.effect("adapts the worktree session_move hint to execute, direct tools, or ne
         .pipe(Effect.map((event) => event.system.map((part) => part.text)))
 
     expect(yield* trigger({ execute: { description: "execute", input: {} } })).toEqual([
-      "When you create a worktree outside the current working directory and intend to use it as your primary working directory, consider using `execute` to call `tools.opencode.session.move` and make the worktree the session's working directory.",
+      "When you create a worktree for the main root and intend to work in it, use `execute` to call `tools.opencode.session.move`. When you create a worktree for an extra root, call `tools.opencode.root_switch` for that root. The main root switches with session.move; extra roots switch only their own selected folder.",
     ])
     expect(yield* trigger({ opencode_session_move: { description: "move", input: {} } })).toEqual([
-      "When you create a worktree outside the current working directory and intend to use it as your primary working directory, consider calling `opencode_session_move` to make the worktree the session's working directory.",
+      "When you create a worktree for the main root and intend to work in it, call `opencode_session_move`. For an extra root, call `opencode_root_switch` with that root and the created directory.",
     ])
     expect(yield* trigger({ read: { description: "read", input: {} } })).toEqual([])
   }),

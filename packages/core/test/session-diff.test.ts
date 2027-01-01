@@ -49,6 +49,9 @@ const summarize = (file: { file: string; status: string; additions: number; dele
   file.deletions,
 ]
 
+const filesOf = <T,>(result: readonly T[] | { readonly files: readonly T[] }) =>
+  "files" in result ? result.files : result
+
 /** Times each phase of a test, so one that runs out of time can say which step it was in and how long the others took. */
 const phases = () => {
   const finished: string[] = []
@@ -105,7 +108,7 @@ describe("Session.diff", () => {
             "diff",
             sessions
               .diff({ sessionID: created.id, context: 0, ...input })
-              .pipe(Effect.map((files) => files.map(summarize))),
+              .pipe(Effect.map((result) => filesOf(result).map(summarize))),
           )
         expect(yield* diff()).toEqual([])
 
@@ -198,7 +201,7 @@ describe("Session.diff", () => {
             ["third.txt", "added", 1, 0],
           ])
           const full = yield* sessions.diff({ sessionID: created.id, from: first })
-          expect(full[0]?.patch).toContain("-first\n+first edited\n")
+          expect(filesOf(full)[0]?.patch).toContain("-first\n+first edited\n")
           expect(yield* diff({ from: steer, to: second }).pipe(Effect.flip)).toMatchObject({
             _tag: "Session.TurnRangeError",
             field: "to",
@@ -228,7 +231,7 @@ describe("Session.diff", () => {
           expect(yield* diff()).toEqual([])
           const session = yield* sessions.get(created.id)
           const live = yield* SessionDiff.turn(database.db, locations, { session, active: true, context: 0 })
-          expect(live.map(summarize)).toEqual([["manual.txt", "deleted", 0, 1]])
+          expect(filesOf(live).map(summarize)).toEqual([["manual.txt", "deleted", 0, 1]])
 
           // Reverting removes later history, markers included; a fork keeps the copied turns.
           yield* sessions.revert.stage({ sessionID: created.id, messageID: steer, files: false })
@@ -238,7 +241,7 @@ describe("Session.diff", () => {
             _tag: "Session.MessageNotFoundError",
           })
           const forked = yield* sessions.fork({ sessionID: created.id })
-          expect((yield* sessions.diff({ sessionID: forked.id, context: 0 })).map(summarize)).toEqual([
+          expect(filesOf(yield* sessions.diff({ sessionID: forked.id, context: 0 })).map(summarize)).toEqual([
             ["third.txt", "added", 1, 0],
           ])
           // Messages are scoped to their own Session.

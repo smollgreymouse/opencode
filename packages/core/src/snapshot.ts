@@ -10,11 +10,11 @@ import { Git } from "./git.js"
 import { Global } from "@opencode/util/global"
 import { Location } from "./location.js"
 import { AbsolutePath, RelativePath } from "./schema.js"
-import { ID } from "@opencode/schema/snapshot"
+import { ID, RootSnapshot } from "@opencode/schema/snapshot"
 import { Hash } from "@opencode/util/hash"
 import { State } from "./state.js"
 
-export { ID }
+export { ID, RootSnapshot }
 
 export class Error extends Schema.TaggedError<Error>()("Snapshot.Error", {
   operation: Schema.Literals(["capture", "files", "diff", "restore"]),

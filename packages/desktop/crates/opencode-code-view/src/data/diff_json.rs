@@ -190,6 +190,29 @@ pub(super) fn read_json_bytes_summary_only(bytes: &[u8]) -> Result<ChangeList, S
     DiffJsonScanner::new(text, DecodeMode::SummaryOnly).read_root()
 }
 
+pub(super) struct TurnRootList {
+    pub root_id: String,
+    pub display: String,
+    pub directory: String,
+    pub changes: ChangeList,
+}
+
+#[derive(Default)]
+pub(super) struct TurnResponse {
+    pub files: ChangeList,
+    pub roots: Vec<TurnRootList>,
+}
+
+pub(super) fn read_json_bytes_turn(bytes: &[u8]) -> Result<TurnResponse, String> {
+    let text = std::str::from_utf8(bytes).map_err(|e| e.to_string())?;
+    DiffJsonScanner::new(text, DecodeMode::Full).read_turn_root()
+}
+
+pub(super) fn read_json_bytes_turn_summary_only(bytes: &[u8]) -> Result<TurnResponse, String> {
+    let text = std::str::from_utf8(bytes).map_err(|e| e.to_string())?;
+    DiffJsonScanner::new(text, DecodeMode::SummaryOnly).read_turn_root()
+}
+
 struct DiffJsonScanner<'a> {
     src: &'a str,
     pos: usize,
@@ -525,5 +548,154 @@ impl<'a> DiffJsonScanner<'a> {
             return Err(format!("trailing data at byte {}", self.pos));
         }
         Ok(out)
+    }
+
+    fn read_turn_root(&mut self) -> Result<TurnResponse, String> {
+        self.skip_ws();
+        let out = match self.peek() {
+            Some(b'[') => TurnResponse { files: self.read_rows_array(0)?, roots: Vec::new() },
+            Some(b'{') => {
+                let mut found = TurnResponse::default();
+                if self.enter_container(b'{', b'}')? {
+                    loop {
+                        let key = self.read_string()?;
+                        self.expect(b':')?;
+                        if key.as_ref() == "data" {
+                            self.skip_ws();
+                            if self.peek() == Some(b'[') {
+                                found.files = self.read_rows_array(1)?;
+                                found.roots.clear();
+                            } else if self.peek() == Some(b'{') {
+                                let parsed = self.read_turn_data(1)?;
+                                found = parsed;
+                            } else {
+                                self.skip_value(1)?;
+                            }
+                        } else {
+                            self.skip_value(1)?;
+                        }
+                        if !self.next_delim(b'}')? {
+                            break;
+                        }
+                    }
+                }
+                found
+            }
+            _ => {
+                self.skip_value(0)?;
+                TurnResponse::default()
+            }
+        };
+        self.skip_ws();
+        if self.pos != self.bytes().len() {
+            return Err(format!("trailing data at byte {}", self.pos));
+        }
+        Ok(out)
+    }
+
+    fn read_turn_data(&mut self, depth: usize) -> Result<TurnResponse, String> {
+        let mut out = TurnResponse::default();
+        if !self.enter_container(b'{', b'}')? {
+            return Ok(out);
+        }
+        let field_depth = depth + 1;
+        loop {
+            let key = self.read_string()?;
+            self.expect(b':')?;
+            match key.as_ref() {
+                "files" => {
+                    self.skip_ws();
+                    if self.peek() == Some(b'[') {
+                        out.files = self.read_rows_array(field_depth)?;
+                    } else {
+                        self.skip_value(field_depth)?;
+                    }
+                }
+                "roots" => {
+                    self.skip_ws();
+                    if self.peek() == Some(b'[') {
+                        out.roots = self.read_turn_roots(field_depth)?;
+                    } else {
+                        self.skip_value(field_depth)?;
+                    }
+                }
+                _ => self.skip_value(field_depth)?,
+            }
+            if !self.next_delim(b'}')? {
+                return Ok(out);
+            }
+        }
+    }
+
+    fn read_turn_roots(&mut self, depth: usize) -> Result<Vec<TurnRootList>, String> {
+        let mut out = Vec::new();
+        if !self.enter_container(b'[', b']')? {
+            return Ok(out);
+        }
+        let item_depth = depth + 1;
+        loop {
+            self.skip_ws();
+            if self.peek() == Some(b'{') {
+                out.push(self.read_turn_root_item(item_depth)?);
+            } else {
+                self.skip_value(item_depth)?;
+            }
+            if !self.next_delim(b']')? {
+                return Ok(out);
+            }
+        }
+    }
+
+    fn read_turn_root_item(&mut self, depth: usize) -> Result<TurnRootList, String> {
+        let mut root_id = String::new();
+        let mut display = String::new();
+        let mut directory = String::new();
+        let mut changes = ChangeList::default();
+        if !self.enter_container(b'{', b'}')? {
+            return Ok(TurnRootList { root_id, display, directory, changes });
+        }
+        let field_depth = depth + 1;
+        loop {
+            let key = self.read_string()?;
+            self.expect(b':')?;
+            match key.as_ref() {
+                "rootID" => {
+                    self.skip_ws();
+                    if self.peek() == Some(b'"') {
+                        root_id = self.read_string()?.into_owned();
+                    } else {
+                        self.skip_value(field_depth)?;
+                    }
+                }
+                "display" => {
+                    self.skip_ws();
+                    if self.peek() == Some(b'"') {
+                        display = self.read_string()?.into_owned();
+                    } else {
+                        self.skip_value(field_depth)?;
+                    }
+                }
+                "directory" => {
+                    self.skip_ws();
+                    if self.peek() == Some(b'"') {
+                        directory = self.read_string()?.into_owned();
+                    } else {
+                        self.skip_value(field_depth)?;
+                    }
+                }
+                "files" => {
+                    self.skip_ws();
+                    if self.peek() == Some(b'[') {
+                        changes = self.read_rows_array(field_depth)?;
+                    } else {
+                        self.skip_value(field_depth)?;
+                    }
+                }
+                _ => self.skip_value(field_depth)?,
+            }
+            if !self.next_delim(b'}')? {
+                return Ok(TurnRootList { root_id, display, directory, changes });
+            }
+        }
     }
 }

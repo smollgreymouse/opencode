@@ -77,6 +77,7 @@ const session = (
   time_suspended: null,
   resume_attempts: 0,
   doorbell: false,
+  root_revision: 0,
   ...overrides,
 })
 

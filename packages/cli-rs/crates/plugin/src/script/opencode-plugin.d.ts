@@ -1513,6 +1513,8 @@ declare module "opencode:plugin" {
       sidebar_multi_select?: boolean
       side_threads?: boolean
       remote_gui_plugins?: boolean
+      worktree_roots?: boolean
+      turn_diff_extra_roots?: boolean
       full_codemode?: boolean | Record<string, boolean>
       video_generate?: boolean | {
         model?: ConfigModelShort | {
@@ -3764,6 +3766,7 @@ declare module "opencode:plugin" {
     }
     title?: string
     subpath?: RelativePath
+    rootRevision?: number
     metadata?: SessionMetadata
     permissions?: PermissionRuleset
     revert?: SessionRevert
@@ -3809,6 +3812,7 @@ declare module "opencode:plugin" {
       start?: SnapshotID
       end?: SnapshotID
       files?: RelativePath[]
+      roots?: Record<string, SnapshotRootSnapshot[]>
     }
     finish?: "stop" | "length" | "tool-calls" | "content-filter" | "error" | "unknown"
     rawFinish?: string
@@ -4065,6 +4069,7 @@ declare module "opencode:plugin" {
     location: ApiLocationRef
     projectID: ProjectID
     subpath?: RelativePath
+    rootRevision?: number
   }>
 
   export type SessionPermissions = _Event2<"session.permissions", {
@@ -4126,6 +4131,46 @@ declare module "opencode:plugin" {
   export type SessionRevertStaged = _Event2<"session.revert.staged", {
     sessionID: SessionID
     revert: SessionRevert
+  }>
+
+  export type SessionRootHistoryEntry = {
+    directory: AbsolutePath
+    selected: boolean
+    lastSeen: number | "Infinity" | "-Infinity" | "NaN"
+  }
+
+  export type SessionRootInfo = {
+    rootID: SessionRootRootID
+    rootKey: SessionRootRootKey
+    kind: "main" | "reference"
+    aliases: string[]
+    configuredDirectory: AbsolutePath
+    configuredDirectories?: AbsolutePath[]
+    baseDirectory: AbsolutePath
+    directory: AbsolutePath
+    projectID: ProjectID
+    display: string
+    baseName: string
+    worktreeName?: string
+    isGit: boolean
+    history: SessionRootHistoryEntry[]
+  }
+
+  export type SessionRootList = {
+    revision: number
+    roots: SessionRootInfo[]
+  }
+
+  export type SessionRootRootID = string
+
+  export type SessionRootRootKey = string
+
+  export type SessionRootSelectionUpdated = _Event2<"session.root_selection.updated", {
+    sessionID: SessionID
+    rootID: string
+    directory: AbsolutePath
+    previousDirectory?: AbsolutePath
+    rootRevision: number
   }>
 
   export type SessionShellEnded = _Event2<"session.shell.ended", {
@@ -4223,6 +4268,7 @@ declare module "opencode:plugin" {
     tokens: TokenUsageInfo
     snapshot?: SnapshotID
     files?: RelativePath[]
+    roots?: Record<string, SnapshotRootSnapshot[]>
   }>
 
   export type SessionStepFailed = _Event2<"session.step.failed", {
@@ -4236,6 +4282,7 @@ declare module "opencode:plugin" {
     tokens?: TokenUsageInfo
     snapshot?: SnapshotID
     files?: RelativePath[]
+    roots?: Record<string, SnapshotRootSnapshot[]>
   }>
 
   export type SessionStepFirstToken = _Event2<"session.step.first-token", {
@@ -4250,6 +4297,7 @@ declare module "opencode:plugin" {
     model: ModelRef
     credentialID?: CredentialID
     snapshot?: SnapshotID
+    roots?: Record<string, SnapshotRootSnapshot[]>
     started: number
   }>
 
@@ -4366,6 +4414,18 @@ declare module "opencode:plugin" {
     messages: SessionMessageInfo[]
   }
 
+  export type SessionTurnDiff = FileDiffInfo[] | {
+    files: FileDiffInfo[]
+    roots?: SessionTurnDiffRoot[]
+  }
+
+  export type SessionTurnDiffRoot = {
+    rootID: string
+    display: string
+    directory: AbsolutePath
+    files: FileDiffInfo[]
+  }
+
   export type SessionUnarchived = _Event2<"session.unarchived", {
     sessionID: SessionID
   }>
@@ -4441,6 +4501,13 @@ declare module "opencode:plugin" {
   export type SkillUpdated = _Event1<"skill.updated", unknown>
 
   export type SnapshotID = string
+
+  export type SnapshotRootSnapshot = {
+    directory: AbsolutePath
+    start?: SnapshotID
+    end?: SnapshotID
+    files?: RelativePath[]
+  }
 
   export type SpaceChange = {
     space: SpaceName
@@ -4584,7 +4651,7 @@ declare module "opencode:plugin" {
     resetsAt: number
   }
 
-  export type V2Event = LocationShutdown | ModelsDevRefreshed | CredentialUpdated | CredentialSwitched | IntegrationUpdated | ProviderUpdated | ModelUpdated | AgentUpdated | SessionCreated | SessionAgentSelected | SessionModelSelected | SessionMoved | SessionRenamed | SessionMetadataUpdated | SessionPermissions | SessionViewed | SessionArchived | SessionUnarchived | SessionUsageUpdated | SessionDeleted | SessionForked | SessionInboxDelivered | SessionInboxEnqueued | SessionInboxCancelled | SessionInboxDeliveryChanged | SessionExecutionStarted | SessionExecutionSucceeded | SessionExecutionFailed | SessionExecutionInterrupted | SessionInstructionsUpdated | SessionSynthetic | SessionSkillActivated | SessionShellStarted | SessionShellEnded | SessionStepStarted | SessionStepFirstToken | SessionStepStreamed | SessionStepEnded | SessionStepFailed | SessionTextStarted | SessionTextDelta | SessionTextEnded | SessionReasoningStarted | SessionReasoningDelta | SessionReasoningEnded | SessionToolInputStarted | SessionToolInputDelta | SessionToolInputEnded | SessionToolCalled | SessionToolDurable | SessionToolProgress | SessionToolSuccess | SessionToolFailed | SessionRetryScheduled | SessionCompactionStarted | SessionCompactionDelta | SessionCompactionEnded | SessionCompactionFailed | SessionRevertStaged | SessionRevertCleared | SessionRevertCommitted | FilesystemChanged | ReferenceUpdated | PermissionAsked | PermissionReplied | PluginUpdated | ProjectUpdated | WorktreeUpdated | WorktreeResolved | CommandUpdated | ConfigUpdated | SkillUpdated | PtyCreated | PtyUpdated | PtyExited | PtyDeleted | PersistentPtyAdded | PersistentPtyRemoved | PersistentPtyUpdated | ShellCreated | ShellExited | ShellDeleted | ExperimentalJobUpdated | FormCreated | FormReplied | FormCancelled | WebsearchUpdated | ExperimentalPushUpdated | ArtifactUpdated | SessionAssetAdded | SessionAssetUpdated | SessionAssetRemoved | SessionStatusUpdated | SessionIdle | TuiPromptAppend | TuiCommandExecute | TuiToastShow | TuiSessionSelect | InstallationUpdated | InstallationUpdateAvailable | VcsBranchUpdated | McpStatusChanged | McpResourcesChanged | ExperimentalMcpEvent | ExperimentalSpaceResync | ExperimentalSpaceUpdated | ExperimentalSpaceDeleted | V2EventRpc | V2EventServerConnected
+  export type V2Event = LocationShutdown | ModelsDevRefreshed | CredentialUpdated | CredentialSwitched | IntegrationUpdated | ProviderUpdated | ModelUpdated | AgentUpdated | SessionCreated | SessionAgentSelected | SessionModelSelected | SessionMoved | SessionRootSelectionUpdated | SessionRenamed | SessionMetadataUpdated | SessionPermissions | SessionViewed | SessionArchived | SessionUnarchived | SessionUsageUpdated | SessionDeleted | SessionForked | SessionInboxDelivered | SessionInboxEnqueued | SessionInboxCancelled | SessionInboxDeliveryChanged | SessionExecutionStarted | SessionExecutionSucceeded | SessionExecutionFailed | SessionExecutionInterrupted | SessionInstructionsUpdated | SessionSynthetic | SessionSkillActivated | SessionShellStarted | SessionShellEnded | SessionStepStarted | SessionStepFirstToken | SessionStepStreamed | SessionStepEnded | SessionStepFailed | SessionTextStarted | SessionTextDelta | SessionTextEnded | SessionReasoningStarted | SessionReasoningDelta | SessionReasoningEnded | SessionToolInputStarted | SessionToolInputDelta | SessionToolInputEnded | SessionToolCalled | SessionToolDurable | SessionToolProgress | SessionToolSuccess | SessionToolFailed | SessionRetryScheduled | SessionCompactionStarted | SessionCompactionDelta | SessionCompactionEnded | SessionCompactionFailed | SessionRevertStaged | SessionRevertCleared | SessionRevertCommitted | FilesystemChanged | ReferenceUpdated | PermissionAsked | PermissionReplied | PluginUpdated | ProjectUpdated | WorktreeUpdated | WorktreeResolved | CommandUpdated | ConfigUpdated | SkillUpdated | PtyCreated | PtyUpdated | PtyExited | PtyDeleted | PersistentPtyAdded | PersistentPtyRemoved | PersistentPtyUpdated | ShellCreated | ShellExited | ShellDeleted | ExperimentalJobUpdated | FormCreated | FormReplied | FormCancelled | WebsearchUpdated | ExperimentalPushUpdated | ArtifactUpdated | SessionAssetAdded | SessionAssetUpdated | SessionAssetRemoved | SessionStatusUpdated | SessionIdle | TuiPromptAppend | TuiCommandExecute | TuiToastShow | TuiSessionSelect | InstallationUpdated | InstallationUpdateAvailable | VcsBranchUpdated | McpStatusChanged | McpResourcesChanged | ExperimentalMcpEvent | ExperimentalSpaceResync | ExperimentalSpaceUpdated | ExperimentalSpaceDeleted | V2EventRpc | V2EventServerConnected
 
   export type V2EventRpc = {
     id: EventID
@@ -5042,7 +5109,7 @@ declare module "opencode:plugin" {
     }
     event: {
       subscribe: (input?: {
-        types?: Array<("location.shutdown" | "models-dev.refreshed" | "credential.updated" | "credential.switched" | "integration.updated" | "provider.updated" | "model.updated" | "agent.updated" | "session.created" | "session.agent.selected" | "session.model.selected" | "session.moved" | "session.renamed" | "session.metadata.updated" | "session.permissions" | "session.viewed" | "session.archived" | "session.unarchived" | "session.usage.updated" | "session.deleted" | "session.forked" | "session.inbox.delivered" | "session.inbox.enqueued" | "session.inbox.cancelled" | "session.inbox.delivery.changed" | "session.execution.started" | "session.execution.succeeded" | "session.execution.failed" | "session.execution.interrupted" | "session.instructions.updated" | "session.synthetic" | "session.skill.activated" | "session.shell.started" | "session.shell.ended" | "session.step.started" | "session.step.first-token" | "session.step.streamed" | "session.step.ended" | "session.step.failed" | "session.text.started" | "session.text.delta" | "session.text.ended" | "session.reasoning.started" | "session.reasoning.delta" | "session.reasoning.ended" | "session.tool.input.started" | "session.tool.input.delta" | "session.tool.input.ended" | "session.tool.called" | "session.tool.durable" | "session.tool.progress" | "session.tool.success" | "session.tool.failed" | "session.retry.scheduled" | "session.compaction.started" | "session.compaction.delta" | "session.compaction.ended" | "session.compaction.failed" | "session.revert.staged" | "session.revert.cleared" | "session.revert.committed" | "filesystem.changed" | "reference.updated" | "permission.asked" | "permission.replied" | "plugin.updated" | "project.updated" | "worktree.updated" | "worktree.resolved" | "command.updated" | "config.updated" | "skill.updated" | "pty.created" | "pty.updated" | "pty.exited" | "pty.deleted" | "persistent-pty.added" | "persistent-pty.removed" | "persistent-pty.updated" | "shell.created" | "shell.exited" | "shell.deleted" | "experimental.job.updated" | "form.created" | "form.replied" | "form.cancelled" | "websearch.updated" | "experimental.push.updated" | "artifact.updated" | "session.asset.added" | "session.asset.updated" | "session.asset.removed" | "session.status" | "session.idle" | "tui.prompt.append" | "tui.command.execute" | "tui.toast.show" | "tui.session.select" | "installation.updated" | "installation.update-available" | "vcs.branch.updated" | "mcp.status.changed" | "mcp.resources.changed" | "experimental.mcp.event") | string>
+        types?: Array<("location.shutdown" | "models-dev.refreshed" | "credential.updated" | "credential.switched" | "integration.updated" | "provider.updated" | "model.updated" | "agent.updated" | "session.created" | "session.agent.selected" | "session.model.selected" | "session.moved" | "session.root_selection.updated" | "session.renamed" | "session.metadata.updated" | "session.permissions" | "session.viewed" | "session.archived" | "session.unarchived" | "session.usage.updated" | "session.deleted" | "session.forked" | "session.inbox.delivered" | "session.inbox.enqueued" | "session.inbox.cancelled" | "session.inbox.delivery.changed" | "session.execution.started" | "session.execution.succeeded" | "session.execution.failed" | "session.execution.interrupted" | "session.instructions.updated" | "session.synthetic" | "session.skill.activated" | "session.shell.started" | "session.shell.ended" | "session.step.started" | "session.step.first-token" | "session.step.streamed" | "session.step.ended" | "session.step.failed" | "session.text.started" | "session.text.delta" | "session.text.ended" | "session.reasoning.started" | "session.reasoning.delta" | "session.reasoning.ended" | "session.tool.input.started" | "session.tool.input.delta" | "session.tool.input.ended" | "session.tool.called" | "session.tool.durable" | "session.tool.progress" | "session.tool.success" | "session.tool.failed" | "session.retry.scheduled" | "session.compaction.started" | "session.compaction.delta" | "session.compaction.ended" | "session.compaction.failed" | "session.revert.staged" | "session.revert.cleared" | "session.revert.committed" | "filesystem.changed" | "reference.updated" | "permission.asked" | "permission.replied" | "plugin.updated" | "project.updated" | "worktree.updated" | "worktree.resolved" | "command.updated" | "config.updated" | "skill.updated" | "pty.created" | "pty.updated" | "pty.exited" | "pty.deleted" | "persistent-pty.added" | "persistent-pty.removed" | "persistent-pty.updated" | "shell.created" | "shell.exited" | "shell.deleted" | "experimental.job.updated" | "form.created" | "form.replied" | "form.cancelled" | "websearch.updated" | "experimental.push.updated" | "artifact.updated" | "session.asset.added" | "session.asset.updated" | "session.asset.removed" | "session.status" | "session.idle" | "tui.prompt.append" | "tui.command.execute" | "tui.toast.show" | "tui.session.select" | "installation.updated" | "installation.update-available" | "vcs.branch.updated" | "mcp.status.changed" | "mcp.resources.changed" | "experimental.mcp.event") | string>
       }) => Promise<void>
     }
     experimental: {
@@ -5514,6 +5581,16 @@ declare module "opencode:plugin" {
             until?: number
           }) => Promise<PushSettings>
         }
+      }
+      "session-root": {
+        list: (input: {
+          sessionID: string
+        }) => Promise<SessionRootList>
+        switch: (input: {
+          sessionID: string
+          rootID: SessionRootRootID
+          directory: AbsolutePath
+        }) => Promise<SessionRootList>
       }
       session: {
         asset: (input: {
@@ -6036,7 +6113,7 @@ declare module "opencode:plugin" {
         from?: string
         to?: string
         context?: number
-      }) => Promise<FileDiffInfo[]>
+      }) => Promise<SessionTurnDiff>
       environment: (input: {
         sessionID: string
         variables: Record<string, string>

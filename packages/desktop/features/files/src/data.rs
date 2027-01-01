@@ -80,19 +80,19 @@ async fn run_live_find(
     srv: Server,
     directory: String,
     session_id: String,
-    roots: Vec<(String, String)>,
+    roots: Vec<(String, String, Vec<String>)>,
     seq: u64,
     query: String,
     active: std::sync::Arc<std::sync::atomic::AtomicBool>,
 ) -> crate::FindBatch {
     let dir_key = crate::path_index::DirKey::live(&srv.base, &directory);
-    let targets: Vec<(String, String)> = if roots.is_empty() {
-        vec![(directory, String::new())]
+    let targets: Vec<(String, String, Vec<String>)> = if roots.is_empty() {
+        vec![(directory, String::new(), Vec::new())]
     } else {
         roots
     };
     let mut found = Vec::new();
-    for (base, prefix) in targets {
+    for (base, prefix, hidden) in targets {
         if !active.load(std::sync::atomic::Ordering::Acquire) {
             found.clear();
             break;
@@ -106,6 +106,13 @@ async fn run_live_find(
         })
         .await;
         for hit in hits {
+            let hit_path = hit.trim_matches('/');
+            if hidden.iter().any(|dir| {
+                let dir = dir.trim_matches('/');
+                hit_path == dir || hit_path.starts_with(&format!("{dir}/"))
+            }) {
+                continue;
+            }
             let path = if prefix.is_empty() { hit } else { format!("{prefix}{hit}") };
             if !found.contains(&path) {
                 found.push(path);
@@ -142,6 +149,19 @@ pub(crate) fn request_file_search(host: &mut dyn crate::FilesHost, session_id: &
     let Some((srv, directory)) = crate::ops::live_server_and_dir(host, session_id) else { return };
     let server_base = crate::watch::normalize_server_base(&srv.base).to_owned();
     if server_base.is_empty() { return; }
+    let roots_meta: Vec<(String, String, String)> = host
+        .files()
+        .sessions
+        .get(session_id)
+        .map(|ws| ws.roots.iter().map(|root| (root.dir.clone(), format!("@{}/", root.display), root.root_id())).collect())
+        .unwrap_or_default();
+    let roots: Vec<(String, String, Vec<String>)> = roots_meta
+        .into_iter()
+        .map(|(dir, prefix, root_id)| {
+            let hidden = host.root_hidden_dirs(session_id, &root_id, &directory);
+            (dir, prefix, hidden)
+        })
+        .collect();
     let deferred = route_driven && host.is_route_side_effects_armed();
     let (has_other, clear_def, already_deferred, already_asked, promote_explicit) = {
         let f = host.files_untracked();
@@ -169,17 +189,12 @@ pub(crate) fn request_file_search(host: &mut dyn crate::FilesHost, session_id: &
     if route_driven { pane.deferred_search = None; } else { pane.clear_deferred_search(session_id); }
     if promote_explicit && let Some(e) = pane.find_fetches.get_mut(session_id) { e.route_driven = false; }
     let (sid, q) = (session_id.to_owned(), q.to_owned());
-    let (seq, roots) = {
+    let seq = {
         let ws = pane.sessions.entry(sid.clone()).or_default();
         if !ws.ask_search(&q) { return; }
         pane.find_seq = pane.find_seq.wrapping_add(1).max(1);
         ws.search_seq = pane.find_seq;
-        let roots: Vec<(String, String)> = ws
-            .roots
-            .iter()
-            .map(|root| (root.dir.clone(), format!("@{}/", root.display)))
-            .collect();
-        (pane.find_seq, roots)
+        pane.find_seq
     };
     submit_file_search(pane, sid, server_base, (srv, directory), roots, seq, q, route_driven);
 }
@@ -191,7 +206,7 @@ pub(crate) fn submit_file_search(
     sid: String,
     server_base: String,
     (srv, directory): (Server, String),
-    roots: Vec<(String, String)>,
+    roots: Vec<(String, String, Vec<String>)>,
     seq: u64,
     query: String,
     route_driven: bool,
@@ -618,7 +633,9 @@ pub fn build_workspace_tree(
     );
     for root in roots {
         let id = root.root_id();
-        if let Some(node) = tree.get_mut(&id) { node.name = root.display.clone(); }
+        if let Some(node) = tree.get_mut(&id) {
+            node.name = root.row_label();
+        }
     }
     let main_id = roots.first().map(crate::references::FileRoot::root_id);
     tree.sort_by(|a, b| {

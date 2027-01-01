@@ -33,9 +33,13 @@ const document = (experimental?: ConstructorParameters<typeof ConfigExperimental
     info: new Info(experimental === undefined ? {} : { experimental: new ConfigExperimental.Info(experimental) }),
   })
 
-// Build defaults and both wildcards leave opt-in flags off.
+// Build defaults and both wildcards leave opt-in flags off. Fork releases ship worktree_roots and
+// turn_diff_extra_roots enabled by default in every build; explicit config/OPENCODE_FLAGS still override them.
+const forkDefaultOn = new Set<string>(["worktree_roots", "turn_diff_extra_roots"])
 const every = (state: Flag.State): Record<Flag.Key, Flag.State> => ({
-  ...Record.map(ConfigFlag.registry, () => state),
+  ...Record.map(ConfigFlag.registry, (_, key) =>
+    forkDefaultOn.has(key) && state.source === "default" ? { enabled: true, source: "default" } : state,
+  ),
   full_codemode: { enabled: true, source: state.source },
   todo: { enabled: false, source: "default" },
   model_speeds: { enabled: false, source: "default" },

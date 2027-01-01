@@ -55,6 +55,7 @@ test("exposes every standard HTTP API group", () => {
   expect(Object.keys(client.experimental)).toEqual([
     "plugin",
     "session",
+    "session-root",
     "generate",
     "voice",
     "integration",
