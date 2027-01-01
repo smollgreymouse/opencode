@@ -3,6 +3,8 @@ import { Clock, Deferred, Effect, Exit, Layer, Scope } from "effect"
 import { TestClock } from "effect/testing"
 import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
 import { Bus } from "@opencode/core/bus"
+import { Location } from "@opencode/core/location"
+import { Project } from "@opencode/core/project"
 import { AbsolutePath } from "@opencode/core/schema"
 import { State } from "@opencode/core/state"
 import { LayerNode } from "@opencode/util/effect/layer-node"
@@ -10,14 +12,33 @@ import { Global } from "@opencode/util/global"
 import { Reference } from "@opencode/core/reference"
 import { Repository } from "@opencode/core/repository"
 import { RepositoryCache } from "@opencode/core/repository-cache"
+import { location } from "./fixture/location"
 import { trackSleeps } from "./lib/clock"
 import { it } from "./lib/effect"
 
 const cache = Layer.mock(RepositoryCache.Service, {
   ensure: () => Effect.die("unexpected Git materialization"),
 })
+// Reference reads the location's project and its managed references; pin both without a database.
+const projectStub = Layer.succeed(
+  Project.Service,
+  Project.Service.of({
+    list: () => Effect.succeed([]),
+    update: () => Effect.die("unused"),
+    references: () => Effect.succeed([]),
+    activate: () => Effect.void,
+    resolve: (input) => Effect.succeed({ id: Project.ID.global, directory: input, canonical: input, vcs: undefined }),
+    sweep: () => Effect.void,
+  }),
+)
+const locationStub = Layer.succeed(
+  Location.Service,
+  Location.Service.of(location(Location.Ref.make({ directory: AbsolutePath.make("/project") }))),
+)
+const managedRoots = [Location.node.replace(locationStub), Project.node.replace(projectStub)]
 const referenceLayer = AppNodeBuilder.build(LayerNode.group([Reference.node, Bus.node]), [
   RepositoryCache.node.replace(cache),
+  ...managedRoots,
 ])
 
 describe("Reference", () => {
@@ -62,6 +83,7 @@ describe("Reference", () => {
     })
     const referenceLayer = AppNodeBuilder.build(LayerNode.group([Reference.node, Bus.node]), [
       RepositoryCache.node.replace(cache),
+      ...managedRoots,
     ])
 
     return Effect.gen(function* () {
@@ -228,6 +250,7 @@ describe("Reference", () => {
       })
       const layer = AppNodeBuilder.build(LayerNode.group([Reference.node, Bus.node]), [
         RepositoryCache.node.replace(trackingCache),
+        ...managedRoots,
       ])
 
       yield* Effect.gen(function* () {

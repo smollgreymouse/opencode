@@ -4,7 +4,6 @@ use std::collections::{BTreeSet, HashMap};
 
 use opencode_kit::async_task::AsyncLatest;
 use opencode_kit::client::Server;
-use opencode_search::query::{encode_fs_path, percent_encode};
 use rune_kit::{FileNode, FileTree, TreeModel};
 use serde_json::Value;
 
@@ -14,6 +13,11 @@ pub use opencode_search::file_rank::{
     parse_path_and_line,
 };
 pub use crate::path_index::rank_file_query;
+
+mod payload;
+
+pub use payload::{FilePayload, fetch_live_file_payload};
+pub(crate) use payload::skill_read_routes;
 
 std::thread_local! {
     /// Per-`FilesPane` (`Weak<Cell<[f32; 2]>>` of `pane.stage_size`) tracked version at which
@@ -76,23 +80,38 @@ async fn run_live_find(
     srv: Server,
     directory: String,
     session_id: String,
+    roots: Vec<(String, String)>,
     seq: u64,
     query: String,
     active: std::sync::Arc<std::sync::atomic::AtomicBool>,
 ) -> crate::FindBatch {
     let dir_key = crate::path_index::DirKey::live(&srv.base, &directory);
-    let found = if active.load(std::sync::atomic::Ordering::Acquire) {
-        let mut fut = std::pin::pin!(fetch_live_find(&srv, &directory, &query, 100));
-        std::future::poll_fn(|cx| {
+    let targets: Vec<(String, String)> = if roots.is_empty() {
+        vec![(directory, String::new())]
+    } else {
+        roots
+    };
+    let mut found = Vec::new();
+    for (base, prefix) in targets {
+        if !active.load(std::sync::atomic::Ordering::Acquire) {
+            found.clear();
+            break;
+        }
+        let mut fut = std::pin::pin!(fetch_live_find(&srv, &base, &query, 100));
+        let hits = std::future::poll_fn(|cx| {
             match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| std::future::Future::poll(fut.as_mut(), cx))) {
                 Ok(poll) => poll,
                 Err(_) => std::task::Poll::Ready(Vec::new()),
             }
         })
-        .await
-    } else {
-        Vec::new()
-    };
+        .await;
+        for hit in hits {
+            let path = if prefix.is_empty() { hit } else { format!("{prefix}{hit}") };
+            if !found.contains(&path) {
+                found.push(path);
+            }
+        }
+    }
     crate::FindBatch { dir_key, session_id, seq, query, found }
 }
 
@@ -150,22 +169,29 @@ pub(crate) fn request_file_search(host: &mut dyn crate::FilesHost, session_id: &
     if route_driven { pane.deferred_search = None; } else { pane.clear_deferred_search(session_id); }
     if promote_explicit && let Some(e) = pane.find_fetches.get_mut(session_id) { e.route_driven = false; }
     let (sid, q) = (session_id.to_owned(), q.to_owned());
-    let seq = {
+    let (seq, roots) = {
         let ws = pane.sessions.entry(sid.clone()).or_default();
         if !ws.ask_search(&q) { return; }
         pane.find_seq = pane.find_seq.wrapping_add(1).max(1);
         ws.search_seq = pane.find_seq;
-        pane.find_seq
+        let roots: Vec<(String, String)> = ws
+            .roots
+            .iter()
+            .map(|root| (root.dir.clone(), format!("@{}/", root.display)))
+            .collect();
+        (pane.find_seq, roots)
     };
-    submit_file_search(pane, sid, server_base, (srv, directory), seq, q, route_driven);
+    submit_file_search(pane, sid, server_base, (srv, directory), roots, seq, q, route_driven);
 }
 
 /// Submits (or supersedes) `sid`'s per-session [`rune::Latest`] file search with a 100 ms debounce.
-fn submit_file_search(
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn submit_file_search(
     pane: &mut crate::FilesPane,
     sid: String,
     server_base: String,
     (srv, directory): (Server, String),
+    roots: Vec<(String, String)>,
     seq: u64,
     query: String,
     route_driven: bool,
@@ -188,8 +214,8 @@ fn submit_file_search(
             route_driven,
         }),
     };
-    entry.fetch.request((srv, directory, sid, seq, query, active), |(srv, dir, sid, seq, q, active)| {
-        run_live_find(srv, dir, sid, seq, q, active)
+    entry.fetch.request((srv, directory, sid, roots, seq, query, active), |(srv, dir, sid, roots, seq, q, active)| {
+        run_live_find(srv, dir, sid, roots, seq, q, active)
     });
 }
 
@@ -307,6 +333,7 @@ impl crate::FilesPane {
             || self.fullscreen_video_needs_reconcile()
             || self.pending_dir_batches.get() > 0
             || self.downloads.has_pending()
+            || self.refs_asked.is_some()
             || self.reads.has_active()
             || !self.find_fetches.is_empty()
             || self.deferred_search.is_some()
@@ -428,27 +455,6 @@ pub fn relative_path(path: &str, directory: &str) -> Option<String> {
     (!rel.is_empty()).then_some(rel)
 }
 
-#[derive(Clone, Debug)]
-pub enum FilePayload {
-    Text(String),
-    Html { source: String, document: std::sync::Arc<super::html::Page> },
-    Table { source: String, document: std::sync::Arc<super::delimited::Table> },
-    Binary(usize),
-    /// A picture file's bytes (`image::is_image`).
-    Image(Vec<u8>),
-    /// A PDF document's bounded bytes (`pdf::is_pdf`).
-    Pdf(Vec<u8>),
-    /// A PDF document exceeding `pdf::MAX_PDF_BYTES`; carries its byte length for fallback UI.
-    PdfTooLarge(usize),
-    /// The path named a directory rather than a file (discovered after a 404 from `/api/fs/read/`).
-    Directory,
-    Missing,
-    /// The read failed for another reason (the server away, a sign-in page answering): the raw
-    /// error, which the panel says in words and which a reopen reads again. Desktop's
-    /// `FileEntryState` tells these apart too (`content-machine.ts`).
-    Failed(opencode_kit::wire_error::WireError),
-}
-
 /// A skill's file that is no file on a disk (`isVirtualSkill`, official
 /// `packages/app/src/workspaces/files/model.tsx:245`): `skill://<id>/<file>`, or a built-in
 /// skill's older `/builtin/<file>`.
@@ -482,165 +488,13 @@ pub fn is_outside(path: &str) -> bool {
 /// file carries its own parent folder (`""` suffices while `sid`'s folder is still empty), whereas
 /// workspace-relative and virtual skill reads require `sid`'s non-empty session folder.
 pub fn read_directory(host: &dyn crate::FilesHost, sid: &str, path: &str) -> Option<String> {
-    let dir = host.session_directory(sid)?;
-    if !dir.is_empty() {
-        return Some(dir.to_owned());
-    }
-    (!is_virtual(path) && opencode_kit::path::is_absolute(path)).then(String::new)
+    read_target(host, sid, path).map(|resolved| resolved.directory)
 }
 
-/// A skill's virtual file (`readBuiltin`, `model.tsx:257-269`, anomalyco/opencode#66201):
-/// `skill://<id>/<file>` is read through the server, which loads what a skill serves on demand
-/// (an MCP server's); a `/builtin/` path, and a `skill://` one on a server from before that
-/// endpoint (it answers 404), has its body inline in the skills list, where official read both
-/// until that change.
-/// Returns `(direct_file_route, skills_list_route)` for a virtual skill path.
-pub(crate) fn skill_read_routes(directory: &str, path: &str) -> (Option<String>, String) {
-    let location = location(directory);
-    let direct = skill_file(path).map(|rest| {
-        let (id, file) = rest.split_once('/').unwrap_or((rest, ""));
-        format!(
-            "/api/experimental/skill/{}/file/{}?{location}",
-            percent_encode(id),
-            encode_fs_path(file)
-        )
-    });
-    (direct, format!("/api/skill?{location}"))
-}
-
-async fn fetch_skill_file(server: &Server, directory: &str, path: &str) -> FilePayload {
-    let (direct, list) = skill_read_routes(directory, path);
-    if let Some(route) = direct {
-        match server.get_bytes(&route).await {
-            Ok(bytes) => return payload(path, bytes),
-            Err(e) if e.status() == Some(404) => {}
-            Err(e) => return FilePayload::Failed(e),
-        }
-    }
-    let bytes = match server.get_bytes(&list).await {
-        Ok(bytes) => bytes,
-        Err(e) if e.status() == Some(404) => return FilePayload::Missing,
-        Err(e) => return FilePayload::Failed(e),
-    };
-    let body = opencode_kit::servers::fs::find_skill_content_bytes(&bytes, path);
-    body.map_or(FilePayload::Missing, |content| payload(path, content.into_bytes()))
-}
-
-/// The `location[directory]` query parameter for `directory`.
-fn location(directory: &str) -> String {
-    format!("location%5Bdirectory%5D={}", percent_encode(directory))
-}
-
-/// Elevated remote read limit for raster images (`128 MiB` native; `64 MiB` wasm32).
-#[cfg(not(target_arch = "wasm32"))]
-const MAX_REMOTE_IMAGE_BYTES: u64 = 128 << 20;
-#[cfg(target_arch = "wasm32")]
-const MAX_REMOTE_IMAGE_BYTES: u64 = 64 << 20;
-
-/// Explicit byte budget for binary preview types that legitimately exceed the `16 MiB` inline
-/// `/api/fs/read/` code-viewer cap (PDFs up to `MAX_PDF_BYTES`, images up to
-/// `MAX_REMOTE_IMAGE_BYTES`).
-fn file_read_limit(path: &str) -> Option<u64> {
-    if super::pdf::is_pdf(path) {
-        Some(super::pdf::MAX_PDF_BYTES as u64)
-    } else if super::image::is_image(path) {
-        Some(MAX_REMOTE_IMAGE_BYTES)
-    } else {
-        None
-    }
-}
-
-/// A read's payload: the file's bytes, `Missing` for a 404, `PdfTooLarge` when a remote PDF
-/// exceeds `MAX_PDF_BYTES`, else the failure.
-fn read_payload(path: &str, read: Result<Vec<u8>, opencode_kit::wire_error::WireError>) -> FilePayload {
-    match read {
-        Ok(bytes) => payload(path, bytes),
-        Err(e) if e.status() == Some(404) => FilePayload::Missing,
-        Err(opencode_kit::wire_error::WireError {
-            kind: opencode_kit::wire_error::WireKind::TooLarge { limit, length },
-            ..
-        }) if super::pdf::is_pdf(path) => {
-            FilePayload::PdfTooLarge(usize::try_from(length.unwrap_or(limit)).unwrap_or(usize::MAX))
-        }
-        Err(e) => FilePayload::Failed(e),
-    }
-}
-
-pub async fn fetch_live_file_payload(server: &Server, directory: &str, path: &str) -> FilePayload {
-    if is_virtual_skill(path) {
-        return fetch_skill_file(server, directory, path).await;
-    }
-    let limit = file_read_limit(path);
-    if is_machine_file(path) {
-        let res = match limit {
-            Some(max) => server.machine_file_with_limit(path, max).await,
-            None => server.machine_file(path).await,
-        };
-        return read_payload(path, res);
-    }
-    // A file outside the session's folder is read with its own folder as the Location and its
-    // name as the path, as Desktop reads it (`/api/fs/read/todo.md?location[directory]=<folder>`).
-    let (read_dir, read_path) = if opencode_kit::path::is_absolute(path) {
-        let folder = opencode_kit::path::parent(path);
-        (if folder.is_empty() { "/" } else { folder }, opencode_kit::path::basename(path))
-    } else {
-        (directory, path)
-    };
-    let url = format!("/api/fs/read/{}?{}", encode_fs_path(read_path), location(read_dir));
-    let res = match limit {
-        Some(max) => server.get_bytes_with_limit(&url, max).await,
-        None => server.get_bytes(&url).await,
-    };
-    match read_payload(read_path, res) {
-        FilePayload::Missing => {
-            if is_live_directory(server, directory, path).await { FilePayload::Directory } else { FilePayload::Missing }
-        }
-        other => other,
-    }
-}
-
-/// Reports whether `path` is a directory after `/api/fs/read/` returned 404.
-async fn is_live_directory(server: &Server, directory: &str, path: &str) -> bool {
-    if opencode_kit::path::is_absolute(path) {
-        return crate::code_paths::absolute_path_is_dir(server, directory, path).await;
-    }
-    let target = normalize_path(path);
-    if target.is_empty() || directory.is_empty() {
-        return false;
-    }
-    let parent = opencode_kit::path::parent(&target);
-    let fold = opencode_kit::path::windows(directory);
-    fetch_live_dir(server, directory, parent).await.is_some_and(|entries| {
-        entries.iter().any(|(p, is_dir)| *is_dir && (p == &target || (fold && p.eq_ignore_ascii_case(&target))))
-    })
-}
-
-/// What the viewer shows of file `path`'s `bytes`: a picture, a table, a page, text, or a
-/// binary file's size.
-fn payload(path: &str, bytes: Vec<u8>) -> FilePayload {
-    if super::image::is_image(path) {
-        return FilePayload::Image(bytes);
-    }
-    if super::pdf::is_pdf(path) {
-        return if bytes.len() > super::pdf::MAX_PDF_BYTES {
-            FilePayload::PdfTooLarge(bytes.len())
-        } else {
-            FilePayload::Pdf(bytes)
-        };
-    }
-    if bytes.contains(&0) {
-        return FilePayload::Binary(bytes.len());
-    }
-    match String::from_utf8(bytes) {
-        Ok(s) => match super::delimited::Table::parse(path, &s) {
-            Some(document) => FilePayload::Table { source: s, document: document.into() },
-            None => match super::html::Page::parse(path, &s) {
-                Some(document) => FilePayload::Html { source: s, document },
-                None => FilePayload::Text(s),
-            },
-        },
-        Err(e) => FilePayload::Binary(e.into_bytes().len()),
-    }
+/// Resolves `path` for `sid` to the server folder and relative path it names (`@<display>/…`
+/// through the session roots; bare and outside paths as before).
+pub fn read_target(host: &dyn crate::FilesHost, sid: &str, path: &str) -> Option<crate::references::ResolvedPath> {
+    crate::references::resolve(host, sid, path)
 }
 
 /// Outcome of a live `/api/fs/list` or `/api/fs/find` call, distinguishing a missing workspace
@@ -728,11 +582,15 @@ pub async fn fetch_live_find(server: &Server, directory: &str, query: &str, limi
 }
 
 /// Builds a `TreeModel` over known files and directories; empty directories keep a placeholder
-/// sentinel child so they render with an expandable folder chevron until opened.
+/// sentinel child so they render with an expandable folder chevron until opened. Each root in
+/// `roots` keeps its own top-level folder row (`@<display>` id, bare display name shown), even
+/// when empty; roots are ordered by `sort` with the main root pinned first in the default.
 pub fn build_workspace_tree(
     files: &crate::path_index::PackedPaths,
     dirs: &BTreeSet<String>,
     expanded: &BTreeSet<String>,
+    roots: &[crate::references::FileRoot],
+    sort: crate::references::RootSort,
 ) -> TreeModel<FileNode<bool>> {
     let mut prefix = String::new();
     let mut placeholders = Vec::new();
@@ -747,9 +605,29 @@ pub fn build_workspace_tree(
             placeholders.push(prefix.clone());
         }
     }
+    let mut root_placeholders = Vec::new();
+    for root in roots {
+        let prefix = format!("{}/", root.root_id());
+        let has_child = files.has_prefix(&prefix) || opencode_search::path_index::btree_has_prefix(dirs, &prefix);
+        if !has_child { root_placeholders.push(format!("{prefix}__placeholder__")); }
+    }
     let mut tree = FileTree::new().compact_folders(false).build(
-        files.iter().map(|p| (p, false)).chain(placeholders.iter().map(|p| (p.as_str(), true))),
+        files.iter().map(|p| (p, false))
+            .chain(placeholders.iter().map(|p| (p.as_str(), true)))
+            .chain(root_placeholders.iter().map(|p| (p.as_str(), true))),
     );
+    for root in roots {
+        let id = root.root_id();
+        if let Some(node) = tree.get_mut(&id) { node.name = root.display.clone(); }
+    }
+    let main_id = roots.first().map(crate::references::FileRoot::root_id);
+    tree.sort_by(|a, b| {
+        if sort == crate::references::RootSort::MainFirst {
+            let (a_main, b_main) = (main_id.as_deref() == Some(a.path.as_str()), main_id.as_deref() == Some(b.path.as_str()));
+            if a_main != b_main { return if a_main { std::cmp::Ordering::Less } else { std::cmp::Ordering::Greater }; }
+        }
+        b.dir.cmp(&a.dir).then_with(|| rune::text::compare_names(&a.name, &b.name))
+    });
     for d in expanded {
         tree.set_expanded(d, true);
     }

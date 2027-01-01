@@ -197,24 +197,7 @@ pub(crate) fn review_refs(
     catalog: &opencode_kit::references::ReferenceCatalog,
     directory: &str,
 ) -> Vec<(String, String)> {
-    if directory.is_empty() {
-        return Vec::new();
-    }
-    let reserved = opencode_kit::references::main_display(directory);
-    let mut taken = vec![dir_key(directory)];
-    let mut out = Vec::new();
-    for (name, root) in opencode_kit::references::display_names(catalog.roots(), &reserved) {
-        let key = dir_key(&root.path);
-        let nested = taken.iter().any(|parent| {
-            key == *parent || key.strip_prefix(parent.as_str()).is_some_and(|rest| rest.starts_with('/'))
-        });
-        if nested {
-            continue;
-        }
-        taken.push(key);
-        out.push((name, root.path.clone()));
-    }
-    out
+    opencode_kit::references::panel_roots(catalog, directory)
 }
 
 /// The only inverse of the review path prefix: `@<root>/<rel>` → `(root, rel)`; `None` for a
@@ -288,15 +271,16 @@ pub fn set_root_sort(host: &mut dyn ReviewHost, sid: &str, sort: &str) {
 }
 
 /// The reference roots' `(display, config alias)` pairs annotation keys resolve against
-/// (Asa 4а: canonical keys use the stable config alias, not the mutable display name).
+/// (Asa 4а: canonical keys use the stable config alias, not the mutable display name). Uses the
+/// same panel-root list (nested roots excluded) as the Files tree so both panels' display names
+/// map a canonical `@configAlias/rel` key identically.
 pub fn annotation_roots(
     catalog: &opencode_kit::references::ReferenceCatalog,
     directory: &str,
 ) -> Vec<(String, String)> {
-    let reserved = opencode_kit::references::main_display(directory);
-    opencode_kit::references::display_names(catalog.roots(), &reserved)
+    opencode_kit::references::panel_root_list(catalog, directory)
         .into_iter()
-        .map(|(display, local)| (display, local.name.clone()))
+        .map(|root| (root.display, root.alias))
         .collect()
 }
 
@@ -515,6 +499,13 @@ impl Default for ReviewPane {
 }
 
 impl ReviewPane {
+    /// Whether the loaded reference catalog belongs to `directory`.
+    pub fn refs_match_directory(&self, directory: &str) -> bool {
+        self.refs_key
+            .as_ref()
+            .is_some_and(|(_, dir)| opencode_kit::path::same(dir, directory))
+    }
+
     /// Returns session `sid`'s review when it belongs to `live_base` (or fixture/offline state
     /// when `live_base` is `None`).
     pub fn session_for(&self, sid: &str, live_base: Option<&str>) -> Option<&SessionReview> {

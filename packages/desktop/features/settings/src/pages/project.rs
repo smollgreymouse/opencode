@@ -2,11 +2,12 @@
 //! the rail's Back to projects over General, Worktrees and Extensions. General reads the
 //! project's avatar and name over its menu, then Project name (saved when the field loses
 //! focus), Icon (an image chosen or dropped, or the custom one taken off), Color (while no image
-//! is set), Auto-accept permissions (the default, On or Off for this project) and the Worktree
-//! startup script; a save that fails says so under its field with Retry.
+//! is set), Auto-accept permissions (the default, On or Off for this project), Roots and the
+//! Worktree startup script; a save that fails says so under its field with Retry.
 
 mod avatar;
 mod menu;
+pub(crate) mod roots;
 #[cfg(target_arch = "wasm32")]
 pub mod split_bridge;
 
@@ -87,7 +88,11 @@ impl Tab {
     pub const ALL: [Tab; 3] = [Tab::General, Tab::Worktrees, Tab::Extensions];
 
     pub fn id(self) -> &'static str {
-        match self { Tab::General => "project-general", Tab::Worktrees => "project-workspaces", Tab::Extensions => "project-extensions" }
+        match self {
+            Tab::General => "project-general",
+            Tab::Worktrees => "project-workspaces",
+            Tab::Extensions => "project-extensions",
+        }
     }
     pub fn label(self) -> &'static str {
         match self {
@@ -97,7 +102,11 @@ impl Tab {
         }
     }
     pub fn icon(self) -> &'static Icon {
-        match self { Tab::General => &ic::FOLDER, Tab::Worktrees => &ic::OUTLINE_WORKTREE, Tab::Extensions => &ic::EXTENSIONS }
+        match self {
+            Tab::General => &ic::FOLDER,
+            Tab::Worktrees => &ic::OUTLINE_WORKTREE,
+            Tab::Extensions => &ic::EXTENSIONS,
+        }
     }
 }
 
@@ -107,6 +116,7 @@ pub enum Field {
     Name,
     Icon,
     Startup,
+    Roots,
 }
 
 /// What the page holds for the project it shows.
@@ -134,6 +144,7 @@ pub struct State {
     /// (`workspaces/location.tsx:63-77`, works on both local and remote servers).
     pub missing: bool,
     pub extensions: super::project_extensions::State,
+    pub roots: roots::State,
 }
 
 /// The project `dir` names.
@@ -183,13 +194,13 @@ pub fn load(s: &mut dyn SettingsHost, dir: &str, tab: Tab) {
         });
     }
     match tab {
+        Tab::General => roots::load(s, dir),
         Tab::Worktrees => {
             if let Some(id) = project(s, dir).map(|p| p.id.clone()) {
                 s.list_worktrees(&id);
             }
         }
         Tab::Extensions => super::project_extensions::load(s, dir),
-        Tab::General => {}
     }
 }
 
@@ -267,6 +278,7 @@ struct ProjectPageSlots {
     icon_btn: El,
     color_picker: Option<El>,
     auto_accept: El,
+    roots: El,
     startup: El,
 }
 
@@ -286,6 +298,7 @@ fn build_project_page(s: &dyn SettingsHost, p: &Pal, x: &Project, slots: Project
         rows.push(("settings-project-color", setting_op(p, "settings-project-color", t!("dialog.project.edit.color"), t!("project.settings.color.description"), colors)));
     }
     rows.push(("settings-project-auto-accept-permissions", setting_op(p, "settings-project-auto-accept-permissions", t!("command.permissions.autoaccept.enable"), t!("project.settings.autoAccept.description"), slots.auto_accept)));
+    rows.push(("settings-project-roots", slots.roots));
     rows.push(("settings-project-startup", slots.startup));
     let card = list_op(p, "settings-project-list", rows_op(s, p, 20.0, rows));
     let body = col().w_full().gap(16.0).children(s.settings_pages().project.missing.then(|| folder_missing_op(p, &x.directory))).child(card);
@@ -300,6 +313,7 @@ trait ProjectHost: 'static + Sized {
     fn name_edit(host: &mut Self) -> Option<&mut TextEdit>;
     fn startup_edit(host: &mut Self) -> Option<&mut TextEdit>;
     fn options_btn(host: &Self, p: &Pal, x: &Project, key: &str, size: f32) -> El;
+    fn roots_opt(host: &Self, p: &Pal) -> El;
     fn select_opt(host: &Self, p: &Pal, key: &str, label: &str, options: Vec<(String, String)>, current: &str, pick: fn(&mut dyn SettingsHost, &str, &mut Tx)) -> El;
 }
 
@@ -310,6 +324,7 @@ impl<H: SettingsHost + PopupHost + 'static> ProjectHost for H {
     fn name_edit(host: &mut Self) -> Option<&mut TextEdit> { Some(&mut host.settings_pages_mut().project.name) }
     fn startup_edit(host: &mut Self) -> Option<&mut TextEdit> { Some(&mut host.settings_pages_mut().project.startup) }
     fn options_btn(host: &Self, p: &Pal, x: &Project, key: &str, size: f32) -> El { options(host, p, x, key, size) }
+    fn roots_opt(host: &Self, p: &Pal) -> El { roots::section(host, p) }
     fn select_opt(host: &Self, p: &Pal, key: &str, label: &str, options: Vec<(String, String)>, current: &str, pick: fn(&mut dyn SettingsHost, &str, &mut Tx)) -> El {
         select(host, p, key, label, options, current, pick)
     }
@@ -322,6 +337,7 @@ impl<H: 'static> ProjectHost for H {
     fn name_edit(host: &mut Self) -> Option<&mut TextEdit> { split_bridge::project_name_field_mut(host) }
     fn startup_edit(host: &mut Self) -> Option<&mut TextEdit> { split_bridge::project_startup_field_mut(host) }
     fn options_btn(host: &Self, p: &Pal, x: &Project, key: &str, size: f32) -> El { menu::options_with_any(host, p, x, key, size, false) }
+    fn roots_opt(_host: &Self, _p: &Pal) -> El { el() }
     fn select_opt(host: &Self, p: &Pal, key: &str, label: &str, options: Vec<(String, String)>, current: &str, pick: fn(&mut dyn SettingsHost, &str, &mut Tx)) -> El {
         split_bridge::select(host, p, key, label, options, current, pick)
     }
@@ -377,6 +393,7 @@ fn general<H: ProjectHost>(s: &H, p: &Pal, x: &Project) -> El {
             icon_btn: avatar::icon_button::<H>(host, p, x),
             color_picker: x.icon.override_url.is_empty().then(|| avatar::colors::<H>(p, x)),
             auto_accept: auto_accept(s, host, p, x),
+            roots: <H as ProjectHost>::roots_opt(s, p),
             startup: startup::<H>(host, p),
         },
     )
@@ -637,6 +654,7 @@ fn save(s: &mut dyn SettingsHost, field: Field, _tx: &mut Tx) {
         }
         Field::Startup => json!({ "commands": { "start": st.startup.text } }),
         Field::Icon => avatar::icon_patch(&x.icon.color, &x.icon.override_url),
+        Field::Roots => return,
     };
     patch(s, server, &x.id, field, body);
 }
@@ -652,7 +670,7 @@ fn patch_request(s: &mut dyn SettingsHost, server: ServerKey, id: &str, field: F
     s.spawn_job(SettingsJob::ForServer { server, request });
 }
 
-fn patch(s: &mut dyn SettingsHost, server: ServerKey, id: &str, field: Field, body: Value) {
+pub(super) fn patch(s: &mut dyn SettingsHost, server: ServerKey, id: &str, field: Field, body: Value) {
     let request = SettingsRequest::PatchProject { server: server.clone(), id: id.to_owned(), field, body };
     patch_request(s, server, id, field, request);
 }

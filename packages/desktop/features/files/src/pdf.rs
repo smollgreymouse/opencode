@@ -93,9 +93,12 @@ pub(crate) fn check_local_pdf(
                 _ => LocalPdfCheck::Refused,
             };
         }
-        let root = host
-            .session_physical_directory(sid)
-            .unwrap_or_else(|| directory.to_owned());
+        let session_dir = host.session_directory(sid).filter(|d| !d.is_empty());
+        let root = if session_dir.is_some_and(|d| opencode_kit::path::same(d, directory)) {
+            host.session_physical_directory(sid).unwrap_or_else(|| directory.to_owned())
+        } else {
+            directory.to_owned()
+        };
         let candidate = std::path::Path::new(&root)
             .join(path)
             .to_string_lossy()
@@ -116,6 +119,7 @@ pub(crate) fn prepare_pdf_read(
     sid: &str,
     directory: &str,
     path: &str,
+    key: &str,
 ) -> Option<Option<String>> {
     if !is_pdf(path) {
         return Some(None);
@@ -126,7 +130,7 @@ pub(crate) fn prepare_pdf_read(
         LocalPdfCheck::Verified(p) => Some(Some(p)),
         #[cfg(not(target_arch = "wasm32"))]
         LocalPdfCheck::Refused => {
-            refuse_local_pdf(host, sid, path);
+            refuse_local_pdf(host, sid, key);
             None
         }
     }

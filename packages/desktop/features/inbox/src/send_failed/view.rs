@@ -21,6 +21,7 @@ struct FooterSpec {
 enum FooterActions {
     None,
     OutboxRetry,
+    OutboxFailed,
     LocalFailed { can_edit: bool },
 }
 
@@ -59,7 +60,7 @@ fn footer_spec(host: &dyn SendFailedHost, id: &str) -> Option<FooterSpec> {
             // The session's own status line says what it waits for.
             Phase::Accepted | Phase::Preparing => return None,
         };
-        let actions = if state == State::Failed { FooterActions::OutboxRetry } else { FooterActions::None };
+        let actions = if state == State::Failed { FooterActions::OutboxFailed } else { FooterActions::None };
         return Some(FooterSpec { label, actions });
     }
     let label = match state {
@@ -81,6 +82,11 @@ fn on_outbox_retry(host: &mut dyn SendFailedHost, id: &str, tx: &mut Tx) {
     crate::ui_split_bridge::outbox_action(host, id, "outbox-retry");
     #[cfg(not(target_arch = "wasm32"))]
     super::outbox_action(host, id, "outbox-retry");
+}
+
+fn on_outbox_delete(host: &mut dyn SendFailedHost, id: &str, tx: &mut Tx) {
+    tx.instant();
+    super::outbox_action(host, id, "outbox-delete");
 }
 
 fn on_retry_send(host: &mut dyn SendFailedHost, id: &str, tx: &mut Tx) {
@@ -204,6 +210,12 @@ fn footer_impl<H: SendFailedViewHost>(host: &H, p: &Pal, id: &str) -> Option<El>
         FooterActions::OutboxRetry => {
             let id = id.to_owned();
             line = line.child(action::<H>(p, "retry-send", opencode_i18n::t!("rune.send.retry"), move |s, tx| <H as SendFailedViewHost>::with_host_mut(s, |h| on_outbox_retry(h, &id, tx))));
+        }
+        FooterActions::OutboxFailed => {
+            let retry = id.to_owned();
+            line = line.child(action::<H>(p, "retry-send", opencode_i18n::t!("rune.send.retry"), move |s, tx| <H as SendFailedViewHost>::with_host_mut(s, |h| on_outbox_retry(h, &retry, tx))));
+            let delete = id.to_owned();
+            line = line.child(action::<H>(p, "delete-send", opencode_i18n::t!("common.delete"), move |s, tx| <H as SendFailedViewHost>::with_host_mut(s, |h| on_outbox_delete(h, &delete, tx))));
         }
         FooterActions::LocalFailed { can_edit } => {
             let retry = id.to_owned();

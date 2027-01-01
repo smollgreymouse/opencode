@@ -16,7 +16,7 @@ use rune::{El, TextEdit, Tx};
 use rune::{El, TextEdit, Tx, el};
 
 use crate::host::SettingsHost;
-use crate::pages::Page;
+use crate::pages::{Page, open_page, projects};
 
 #[cfg(target_arch = "wasm32")]
 use super::split_bridge;

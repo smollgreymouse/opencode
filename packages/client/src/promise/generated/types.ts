@@ -1131,16 +1131,7 @@ export type McpResourceCatalog = { resources: Array<McpResource>; templates: Arr
 
 export type McpResourceContent = { server: string; uri: string; contents: Array<McpResourceContentPart> }
 
-export type Project = {
-  id: ProjectID
-  canonical: AbsolutePath
-  vcs?: ProjectVcs
-  name?: string
-  icon?: ProjectIcon
-  commands?: ProjectCommands
-  time: ProjectTime
-  sandboxes: Array<string>
-}
+export type ProjectManagedReference = { name: string; path: AbsolutePath; description?: string }
 
 export type PermissionRequest = {
   id: PermissionID
@@ -2306,24 +2297,6 @@ export type PluginUpdated = {
   data: {}
 }
 
-export type ProjectUpdated = {
-  id: EventID
-  created: number
-  metadata?: { [x: string]: any }
-  type: "project.updated"
-  location?: LocationRef
-  data: {
-    id: ProjectID
-    canonical: AbsolutePath
-    vcs?: ProjectVcs
-    name?: string
-    icon?: ProjectIcon
-    commands?: ProjectCommands
-    time: ProjectTime
-    sandboxes: Array<string>
-  }
-}
-
 export type WorktreeUpdated = {
   id: EventID
   created: number
@@ -2726,6 +2699,8 @@ export type VoiceSessionResponse = { data: { transport: VoiceTransport } }
 export type CredentialValue = CredentialOAuth | CredentialKey | CredentialExternal
 
 export type ConnectionInfo = ConnectionCredentialInfo | ConnectionEnvInfo
+
+export type ProjectExperimental = { references?: Array<ProjectManagedReference> }
 
 export type PtyCreated = {
   id: EventID
@@ -3342,6 +3317,37 @@ export type CredentialEntry = {
   label: string
   active: boolean
   value: CredentialValue
+}
+
+export type Project = {
+  id: ProjectID
+  canonical: AbsolutePath
+  vcs?: ProjectVcs
+  name?: string
+  icon?: ProjectIcon
+  commands?: ProjectCommands
+  experimental?: ProjectExperimental
+  time: ProjectTime
+  sandboxes: Array<string>
+}
+
+export type ProjectUpdated = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "project.updated"
+  location?: LocationRef
+  data: {
+    id: ProjectID
+    canonical: AbsolutePath
+    vcs?: ProjectVcs
+    name?: string
+    icon?: ProjectIcon
+    commands?: ProjectCommands
+    experimental?: ProjectExperimental
+    time: ProjectTime
+    sandboxes: Array<string>
+  }
 }
 
 export type ExperimentalJobUpdated = {
@@ -5147,6 +5153,15 @@ export type ProjectUpdateInput = {
   readonly name?: string | undefined
   readonly icon?: { readonly url?: string; readonly override?: string; readonly color?: string } | undefined
   readonly commands?: { readonly start?: string } | undefined
+  readonly experimental?:
+    | {
+        readonly references?: ReadonlyArray<{
+          readonly name: string
+          readonly path: string
+          readonly description?: string
+        }>
+      }
+    | undefined
 }
 
 export type ProjectUpdateOutput = Project
